@@ -32,8 +32,12 @@ public class AuditMetaObjectHandler implements MetaObjectHandler {
 
     @Override
     public void updateFill(MetaObject metaObject) {
-        strictUpdateFill(metaObject, "updateUser", String.class, currentUser());
-        strictUpdateFill(metaObject, "updateTime", OffsetDateTime.class, OffsetDateTime.now());
+        // Overwrite, not strictUpdateFill: a loaded entity still carries the previous
+        // edit's values. updateTime is also the @Version, which MyBatis-Plus cannot
+        // advance itself for OffsetDateTime; it has already taken the loaded value for
+        // the WHERE clause when this runs.
+        setFieldValByName("updateUser", currentUser(), metaObject);
+        setFieldValByName("updateTime", OffsetDateTime.now(), metaObject);
     }
 
     private String currentUser() {

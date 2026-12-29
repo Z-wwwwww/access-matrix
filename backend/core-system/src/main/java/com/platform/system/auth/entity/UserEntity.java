@@ -1,5 +1,6 @@
 package com.platform.system.auth.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.platform.core.infrastructure.persistence.BaseEntity;
@@ -14,7 +15,8 @@ public class UserEntity extends BaseEntity {
     @TableField("username")
     private String username;
 
-    @TableField("email")
+    /** ALWAYS: updateById skips nulls by default, and a user may clear this. */
+    @TableField(value = "email", updateStrategy = FieldStrategy.ALWAYS)
     private String email;
 
     @TableField("user_no")
@@ -39,7 +41,7 @@ public class UserEntity extends BaseEntity {
     @TableField("status")
     private Integer status;
 
-    /** Department the user belongs to — drives DEPT / DEPT_AND_SUB / SELF data scopes. */
-    @TableField("dept_id")
+    /** Department the user belongs to — drives DEPT / DEPT_AND_SUB / SELF data scopes. Clearable, like email. */
+    @TableField(value = "dept_id", updateStrategy = FieldStrategy.ALWAYS)
     private String deptId;
 }

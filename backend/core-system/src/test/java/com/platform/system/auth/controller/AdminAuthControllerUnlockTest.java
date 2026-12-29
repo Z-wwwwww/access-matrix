@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -40,7 +41,7 @@ import static org.mockito.Mockito.when;
  *       built-in admin / the tenant SUPER_ADMIN, which every other write refuses;</li>
  *   <li>without {@code assertNotSelf};</li>
  *   <li>without {@code SessionTerminationService.applyEnabled} — so Keycloak was
- *       NOT re-enabled and the force-logout kick was NOT cleared, leaving the DB
+ *       NOT re-enabled, leaving the DB
  *       "enabled" while KC still refused the login. That DB/KC divergence is
  *       exactly what SessionTerminationService was introduced to stop.</li>
  * </ul>
@@ -87,6 +88,33 @@ class AdminAuthControllerUnlockTest {
         verify(lockoutService).reset("acme", "alice");
         verify(userMapper, never()).updateById(any(UserEntity.class));
         verify(userMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void unlock_resetsEveryIdentifierTheUserCanLogInWith() {
+        UserEntity u = user(1);
+        u.setEmail("alice@example.com");
+        u.setUserNo("U00000007");
+        when(userMapper.findByIdentifier("acme", "alice")).thenReturn(u);
+
+        controller.unlock(new UnlockRequest("alice"));
+
+        // The lock sits under whatever was typed at login.
+        verify(lockoutService).reset("acme", "alice");
+        verify(lockoutService).reset("acme", "alice@example.com");
+        verify(lockoutService).reset("acme", "U00000007");
+    }
+
+    @Test
+    void unlock_skipsIdentifiersTheUserDoesNotHave() {
+        UserEntity u = user(1);
+        u.setEmail(" ");
+        when(userMapper.findByIdentifier("acme", "alice")).thenReturn(u);
+
+        controller.unlock(new UnlockRequest("alice"));
+
+        verify(lockoutService).reset("acme", "alice");
+        verifyNoMoreInteractions(lockoutService);
     }
 
     @Test

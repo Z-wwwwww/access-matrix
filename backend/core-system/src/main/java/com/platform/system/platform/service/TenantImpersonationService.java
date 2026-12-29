@@ -55,7 +55,11 @@ import java.util.UUID;
  * <h3>Known limitations (v1)</h3>
  * <ul>
  *   <li>FULL mode only — no READ_ONLY enforcement yet. Audit is the
- *       sole protection. Tracked as a follow-up.</li>
+ *       sole protection. Tracked as a follow-up. One exception: the endpoints that
+ *       change the caller's own identity or credentials (profile, break-glass
+ *       password) refuse any token with an {@code act} claim, see
+ *       {@link RequestContext#refuseSupportSession()}. "Own" would be the tenant
+ *       administrator's, and the change would outlast the session.</li>
  *   <li>No server-side <em>revoke</em>. {@code core_support_session} (V52) does
  *       give a server-side session list — the ops dashboard reads it and
  *       {@link #endSession} stamps {@code ended_at} when the operator exits —

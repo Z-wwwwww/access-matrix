@@ -29,9 +29,10 @@
  * on realm names and the convention `tenant_id == realm_name` that the
  * backend's MyBatis tenant interceptor relies on.
  *
- * Cached for the lifetime of the page so we don't repeatedly parse the URL
- * or hit localStorage. Tenant doesn't change without a navigation, and a
- * navigation is a fresh JS context, so caching is safe.
+ * Cached so we don't repeatedly parse the URL or hit localStorage. The tenant
+ * CAN change without a page load (typed on the login page, support session
+ * start / end), and writing localStorage alone then has no effect: change it
+ * with {@link setTenantOverride}, or call {@link clearTenantCache} afterwards.
  */
 
 const TENANT_LS_KEY = 'tenant_id'
@@ -68,7 +69,7 @@ let cached = null
 
 /**
  * Current tenant for this browser. See module header for resolution order.
- * Memoized — see also {@link clearTenantCache} if a test needs to re-resolve.
+ * Memoized — see the module header for how to change it.
  */
 export function currentTenant() {
   if (cached) return cached
@@ -78,8 +79,8 @@ export function currentTenant() {
 
 /**
  * Persist `name` as the active tenant and update the in-memory cache.
- * Useful from login UI or dev tools. Throws on invalid names so a typo
- * fails loudly instead of silently routing to the wrong realm.
+ * Used by the login page. Throws on invalid names so a typo fails loudly
+ * instead of silently routing to the wrong realm.
  */
 export function setTenantOverride(name) {
   if (!isValidLabel(name)) {
@@ -89,7 +90,7 @@ export function setTenantOverride(name) {
   cached = name
 }
 
-/** Drop the memoized value. Test-only — production never needs this. */
+/** Drop the memoized value, so the next {@link currentTenant} resolves again. */
 export function clearTenantCache() {
   cached = null
 }

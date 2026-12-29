@@ -148,7 +148,8 @@ const breakGlassDialogOpen = ref(false)
 const { hasPermission } = usePermission()
 // Break-glass entry only relevant when the deployment uses SSO (otherwise
 // the user IS using password mode and "break-glass" makes no sense) AND
-// the caller is a super-admin (only super-admins have a break-glass hash).
+// the caller holds `*:*`: tenant super admin or Platform Admin. Platform
+// Operators hold it too; for them the backend refuses.
 const showBreakGlassEntry = computed(() => oidcConfig().enabled && hasPermission('*:*'))
 
 function openChangePassword() {

@@ -69,7 +69,7 @@ public class LocalAdminSeeder {
         // Stage 3 seed: link admin to HQ dept so DEPT/DEPT_AND_SUB scopes can demo against it.
         if ("00000000000000000000DEPT01".equals(admin.getDeptId())) return;
         admin.setDeptId("00000000000000000000DEPT01");
-        // Same warning as ensureAdminUser: leave update_time alone, OptimisticLocker manages it.
+        // Leave update_time alone, see ensureAdminUser.
         userMapper.updateById(admin);
         log.info("LocalAdminSeeder: bound admin user to HQ department");
     }
@@ -118,9 +118,9 @@ public class LocalAdminSeeder {
             dirty = true;
         }
         if (dirty) {
-            // Do NOT touch update_time — it is the @Version column. Setting it manually
-            // breaks OptimisticLocker's WHERE clause and silently no-ops the update.
-            // MyBatis-Plus's OptimisticLockerInnerInterceptor handles the version bump itself.
+            // Do NOT touch update_time — it is the @Version column: updateById matches the row
+            // on the loaded value, so setting it here silently no-ops the update. The new
+            // value comes from AuditMetaObjectHandler.updateFill.
             userMapper.updateById(existing);
             log.info("LocalAdminSeeder: refreshed admin user fields");
         }

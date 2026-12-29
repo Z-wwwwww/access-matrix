@@ -2,14 +2,15 @@
 
 
 "应急 break-glass 密码"机制的运维指南 —— 当 Keycloak（SSO）不可用时，
-让超级管理员仍能登录的应急凭据。
+让租户超级管理员和平台管理员仍能登录的应急凭据。
 
 ---
 
 ## 它是什么
 
-一份单独管理、独立存储的密码，仅对超级管理员账户启用，以 bcrypt
-形式保存在 `core_auth_user.password_hash` 中。只用于 `POST /auth/login`
+一份单独管理、独立存储的密码，仅对租户超级管理员和平台管理员（`system`
+租户的 Platform Admin，如 `ops`）启用，以 bcrypt 形式保存在
+`core_auth_user.password_hash` 中。只用于 `POST /auth/login`
 —— 也就是遗留的密码登录路径。`DualModeJwtDecoder` 会同时接受由它
 签发的 HS256 token 和 Keycloak 签发的 RS256 token，因此这套凭据
 无论是否处于 OIDC 模式都能正常工作。
@@ -19,6 +20,12 @@
 - **不是** 你日常用的 SSO 密码。SSO 密码在 Keycloak 里。
   两者不会同步，也不应当相同。
 - **不是** 普通用户的功能。普通用户只通过 SSO 认证；KC 挂了，他们就等。
+  OIDC 模式下 `/auth/login` 只放行租户超级管理员、平台管理员和没有
+  `keycloak_id` 的账号（SSO→密码反向迁移）；其他账号即使密码正确，也得到
+  与密码错误相同的回答，登录日志的 `failure_reason` 为 `sso-only`。
+  `/auth/refresh` 按同一规则：其他账号用本地密码打开的会话到下次刷新即结束。
+- **不是** 普通平台运维（Platform Operator）的功能。他们持有 `*:*`，能看到
+  菜单入口，但设置时会被拒绝（`code=403`）。
 - **不是** 管理员用来重置他人密码的"后门"。它只验证持有者本人；
   要给其他用户重置 KC 密码，请用 Keycloak 管理控制台。
 
@@ -40,8 +47,8 @@ Keycloak 把密码存成 argon2id；我们把 break-glass 存成 bcrypt。
 
 ### 通过 UI（推荐）
 
-1. 用超级管理员账号通过 SSO 登录。
-2. 右上角用户菜单 → **Break-glass 密码**。（非超级管理员看不到，
+1. 用租户超级管理员或平台管理员账号通过 SSO 登录。
+2. 右上角用户菜单 → **Break-glass 密码**。（普通业务用户看不到，
    且仅当 `VITE_OIDC_ENABLED=true` 时可见。）
 3. 对话框会显示当前是否已配置，并提供设置新值的表单。
 4. 保存。把这个值放进密码管理器或组织的密钥保险库 ——
@@ -61,8 +68,9 @@ curl -X POST https://<host>/api/me/break-glass-password \
   -d '{"password": "<your new break-glass password>"}'
 ```
 
-这两个接口都需要已认证会话（也就是调用者必须已绑定 SUPER_ADMIN 角色）
-—— 它们位于 `/me/...` 命名空间下。
+这两个接口都需要已认证会话，且调用者必须已绑定本租户的 SUPER_ADMIN 角色，
+或 `system` 租户的 Platform Admin 角色 —— 它们位于 `/me/...` 命名空间下。平台运维的支持会话（token 带 `act`
+claim）不能设置，会返回 `code=403`：应急密码只能由管理员本人设置。
 
 ### 通过 SQL（真正的最后一招）
 
@@ -89,7 +97,7 @@ UPDATE core_auth_user
 1. 访问 `/login`。在应用 logo（或页头品牌标志）上连续快速点击五次，
    即可解锁遗留的密码登录表单 —— SPA 平时会自动跳转到 KC，这个
    热区是用来绕过这次跳转的。
-2. 输入超级管理员的用户名 + break-glass 密码。
+2. 输入管理员的用户名 + break-glass 密码。
 3. 现在你拿着一个 HS256 token 登录上来了。去做你来做的事。
 
 KC 恢复之后，你应该：
@@ -116,7 +124,7 @@ KC 恢复之后，你应该：
 | 路径 | OIDC 模式行为 | 原因 |
 |---|---|---|
 | 用户管理页 → "重置密码"按钮 | 正常可用（`POST /admin/user/{id}/reset-password`） | 不再是旧的本地 hash 写入：它在 Keycloak 中轮换一次性临时密码（`temporary=true`），踢下线，并把临时密码一次性回显——与平台运维用户管理同一流程。受保护管理员（内置 / 租户超管）与自己那行会被拒绝。 |
-| `POST /me/break-glass-password` | 正常启用，仅限超级管理员 | 这是设置 break-glass 凭据的**唯一**支持路径。 |
+| `POST /me/break-glass-password` | 正常启用，仅限租户超级管理员和平台管理员 | 这是设置 break-glass 凭据的**唯一**支持路径。 |
 
 如果你确实需要给一个普通用户设密码（比如调试卡住的账号），
 请用 Keycloak 管理控制台 —— 它会把 argon2id 写进 KC 的 `credential`
@@ -181,5 +189,5 @@ T3  拥有者看到 "From IP 198.51.100.x" —— 不是自己 —— 打开 SPA
 - `backend/.../security/DualModeJwtDecoder.java` —— 同时接受 HS256
   （break-glass）和 RS256（SSO）
 - `frontend/src/components/layout/BreakGlassPasswordDialog.vue` —— UI
-- `docs/migration.md` —— 关于为什么超级管理员
+- `docs/migration.md` —— 关于为什么这些管理员
   的行在 SSO 迁移过程中会保留 `password_hash` 的背景说明

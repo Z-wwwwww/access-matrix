@@ -14,17 +14,38 @@ public final class RequestContext {
     private final String username;
     private final Locale locale;
     private final String traceId;
+    private final boolean supportSession;
 
-    private RequestContext(String tenantId, String userId, String username, Locale locale, String traceId) {
+    private RequestContext(String tenantId, String userId, String username, Locale locale, String traceId,
+                           boolean supportSession) {
         this.tenantId = tenantId;
         this.userId = userId;
         this.username = username;
         this.locale = locale;
         this.traceId = traceId;
+        this.supportSession = supportSession;
     }
 
     public static void set(String tenantId, String userId, String username, Locale locale, String traceId) {
-        HOLDER.set(new RequestContext(tenantId, userId, username, locale, traceId));
+        set(tenantId, userId, username, locale, traceId, false);
+    }
+
+    /** @param supportSession the caller is a platform operator acting as {@code userId} */
+    public static void set(String tenantId, String userId, String username, Locale locale, String traceId,
+                           boolean supportSession) {
+        HOLDER.set(new RequestContext(tenantId, userId, username, locale, traceId, supportSession));
+    }
+
+    /**
+     * First line of every endpoint that changes the caller's OWN identity or credentials.
+     * In a support session "own" is the tenant administrator's, so such a change would give
+     * the operator access that outlives the session.
+     */
+    public static void refuseSupportSession() {
+        RequestContext ctx = HOLDER.get();
+        if (ctx != null && ctx.supportSession) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "error.auth.supportSessionForbidden");
+        }
     }
 
     public static RequestContext current() {

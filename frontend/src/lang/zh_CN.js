@@ -55,7 +55,8 @@ export default {
     },
     auth: {
       sessionTerminated: '会话已被管理员终止，请重新登录',
-      tenantSuspended: '租户已被停用，无法登录'
+      tenantSuspended: '租户已被停用，无法登录',
+      supportSessionForbidden: '支持会话中不能修改管理员本人的个人资料或应急密码，请由管理员本人登录后操作'
     },
     keycloak: {
       operationFailed: 'Keycloak 拒绝了该操作(可能不符合用户名长度/格式等策略),请检查输入'
@@ -247,6 +248,7 @@ export default {
     message: {
       enterUsername: '请输入用户名',
       enterPassword: '请输入密码',
+      invalidTenant: '租户名无效：只能包含字母、数字和连字符（-），且不能以连字符开头或结尾，最长 63 个字符',
       loginFailed: '登录失败',
       sessionExpired: '会话已过期或已被登出，请重新登录。',
       noAccess: '您的账号暂无可访问的页面，请联系管理员为您分配角色。',
@@ -588,7 +590,7 @@ export default {
     intro: {
       what: '这是一个仅用于"应急"的密码，专门用于 Keycloak（SSO）不可用时登录系统。',
       howDifferent: '它与您日常使用的 SSO 密码（保存在 Keycloak 中）完全独立，二者不会同步。请不要使用相同的密码。',
-      whenUsed: '仅在 KC 故障等 SSO 无法访问时，通过 /login 的密码字段使用。仅超级管理员拥有此密码。'
+      whenUsed: '仅在 KC 故障等 SSO 无法访问时，通过 /login 的密码字段使用。仅租户超级管理员和平台管理员拥有此密码。'
     },
     status: {
       configured: '当前已配置应急密码',

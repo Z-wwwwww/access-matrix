@@ -1,6 +1,7 @@
 package com.platform.core.infrastructure.web;
 
 import com.platform.core.common.context.RequestContext;
+import com.platform.core.infrastructure.security.JwtIssuer;
 import com.platform.core.infrastructure.security.OidcUserResolver;
 import com.platform.core.infrastructure.security.rbac.DataScopeContext;
 import jakarta.servlet.FilterChain;
@@ -19,6 +20,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
+import org.springframework.util.ObjectUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
@@ -102,11 +104,13 @@ public class CoreRequestContextFilter extends OncePerRequestFilter {
         String userId = null;
         String username = null;
         Locale locale = null;
+        boolean supportSession = false;
 
         Jwt jwt = currentJwt(req);
         if (jwt != null) {
             tenantId = jwt.getClaimAsString("tid");
             username = jwt.getClaimAsString("preferred_username");
+            supportSession = !ObjectUtils.isEmpty(jwt.getClaims().get(JwtIssuer.CLAIM_ACT));
             // OIDC 'locale' claim is the standard place (Keycloak emits it
             // from the user's UI language). Format may be "ja-JP" or "ja".
             String localeClaim = jwt.getClaimAsString("locale");
@@ -164,7 +168,7 @@ public class CoreRequestContextFilter extends OncePerRequestFilter {
         // a brand-new user, and the INSERT collided on
         // uk_core_auth_user_tenant_username. userId here is still the KC sub;
         // we refresh it to the resolved business id once the resolver returns.
-        RequestContext.set(tenantId, userId, username, locale, traceId);
+        RequestContext.set(tenantId, userId, username, locale, traceId, supportSession);
         if (jwt != null) {
             OidcUserResolver resolver = oidcResolver.getIfAvailable();
             if (resolver != null) {
@@ -183,7 +187,7 @@ public class CoreRequestContextFilter extends OncePerRequestFilter {
                 // nullable. Clearing also removes the standing footgun of a permission-
                 // free endpoint keying off a userId that resolves to no row.
                 userId = businessId;
-                RequestContext.set(tenantId, userId, username, locale, traceId);
+                RequestContext.set(tenantId, userId, username, locale, traceId, supportSession);
             }
         }
         MDC.put("traceId", traceId);

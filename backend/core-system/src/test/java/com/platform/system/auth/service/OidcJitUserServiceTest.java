@@ -3,18 +3,23 @@ package com.platform.system.auth.service;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.platform.core.common.security.BuiltInRoles;
+import com.platform.core.infrastructure.cache.CacheInvalidators;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
+import com.platform.system.rbac.entity.RoleEntity;
 import com.platform.system.rbac.mapper.RoleMapper;
+import com.platform.system.rbac.service.BuiltInRoleLookup;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Instant;
 import java.util.HashMap;
@@ -22,7 +27,9 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -44,23 +51,26 @@ class OidcJitUserServiceTest {
 
     @Mock UserMapper userMapper;
     @Mock RoleMapper roleMapper;
-    @Mock com.platform.system.rbac.service.BuiltInRoleLookup roleLookup;
     @Mock com.platform.core.infrastructure.numbering.NumberingService numberingService;
     @Mock com.platform.system.auth.mapper.PasswordResetTokenMapper resetTokenMapper;
-    @InjectMocks OidcJitUserService service;
+    @Mock PlatformTransactionManager txManager;
+    private OidcJitUserService service;
 
     @BeforeEach
     void wireClaimNames() {
+        // The real lookup, so the bind tests run against the real break-glass rule.
+        service = new OidcJitUserService(userMapper,
+                new BuiltInRoleLookup(roleMapper, CacheInvalidators.local()),
+                numberingService, resetTokenMapper, txManager);
         // @Value defaults aren't applied without a Spring context — set them
         // by hand to match application.yml's default mapper config.
         ReflectionTestUtils.setField(service, "tenantClaim", "tid");
         ReflectionTestUtils.setField(service, "usernameClaim", "preferred_username");
-        // The bind path's super-admin check now goes through the lookup.
-        // Tests that drive the demo realm need this stubbed to mirror the
-        // pre-refactor behaviour (demo's SUPER_ADMIN_ID is the known answer).
+        RoleEntity demoSuperAdmin = new RoleEntity();
+        demoSuperAdmin.setId(BuiltInRoles.SUPER_ADMIN_ID);
         org.mockito.Mockito.lenient()
-                .when(roleLookup.superAdminRoleId("demo"))
-                .thenReturn(BuiltInRoles.SUPER_ADMIN_ID);
+                .when(roleMapper.selectOne(any()))
+                .thenReturn(demoSuperAdmin);
     }
 
     private Jwt jwt(Map<String, Object> claims) {
@@ -160,6 +170,34 @@ class OidcJitUserServiceTest {
         assertThat(params.values()).contains("kc-uuid-2b");
         assertThat(params.values()).doesNotContain((Object) null);
         verify(userMapper, never()).insert(any(UserEntity.class));
+    }
+
+    /** SET clause of the bind UPDATE for a system-tenant user holding just {@code roleId}. */
+    private String bindSystemUser(String roleId) {
+        when(roleMapper.selectOne(any())).thenReturn(null);   // no "Super Administrator" role there
+        when(userMapper.findByUsernameAndTenant("system", "ops")).thenReturn(row("ULID-OPS-26", "ops"));
+        when(roleMapper.findRoleIdsByUserId("ULID-OPS-26", "system")).thenReturn(java.util.List.of(roleId));
+
+        assertThat(service.resolveBusinessUserId(jwt(Map.of(
+                "sub", "kc-uuid-ops",
+                "tid", "system",
+                "preferred_username", "ops")))).isEqualTo("ULID-OPS-26");
+
+        ArgumentCaptor<UpdateWrapper<UserEntity>> cap = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(userMapper).update(org.mockito.ArgumentMatchers.isNull(), cap.capture());
+        return cap.getValue().getSqlSet();
+    }
+
+    @Test
+    void bindPath_platformAdmin_preservesPasswordHashForBreakGlass() {
+        assertThat(bindSystemUser(BuiltInRoles.PLATFORM_ADMIN_ID))
+                .contains("keycloak_id=").doesNotContain("password_hash");
+    }
+
+    @Test
+    void bindPath_platformOperator_clearsPasswordHash() {
+        assertThat(bindSystemUser(BuiltInRoles.PLATFORM_OPERATOR_ID))
+                .contains("keycloak_id=").contains("password_hash=");
     }
 
     @Test
@@ -562,4 +600,55 @@ class OidcJitUserServiceTest {
         assertThat(businessId).isEqualTo(cap.getValue().getId());
     }
 
+    // ── unique-index conflicts on the insert ────────────────────────────────
+
+    private Jwt newUserToken(String kcId, String email) {
+        return jwt(Map.of(
+                "sub", kcId,
+                "tid", "acme",
+                "preferred_username", "ivy",
+                "email", email));
+    }
+
+    @Test
+    void lostInsertRace_resolvesToTheWinnersRow_inATransactionOfItsOwn() {
+        when(userMapper.findByKeycloakIdAndTenant("kc-uuid-race", "acme"))
+                .thenReturn(null)
+                .thenReturn(row("ULID-WINNER", "ivy"));
+        when(userMapper.insert(any(UserEntity.class))).thenThrow(new DuplicateKeyException("uk keycloak_id"));
+
+        assertThat(service.resolveBusinessUserId(newUserToken("kc-uuid-race", "ivy@acme.example")))
+                .isEqualTo("ULID-WINNER");
+
+        // PostgreSQL refuses every statement in a transaction whose INSERT failed, so
+        // that one must be over before the second lookup.
+        InOrder order = inOrder(txManager, userMapper);
+        order.verify(txManager).getTransaction(any());
+        order.verify(userMapper).insert(any(UserEntity.class));
+        order.verify(txManager).rollback(any());
+        order.verify(txManager).getTransaction(any());
+        order.verify(userMapper).findByKeycloakIdAndTenant("kc-uuid-race", "acme");
+        order.verify(txManager).commit(any());
+        verify(userMapper, times(1)).insert(any(UserEntity.class));
+    }
+
+    @Test
+    void emailOwnedByAnotherUser_isRefusedAfterOneRetry() {
+        when(userMapper.insert(any(UserEntity.class))).thenThrow(new DuplicateKeyException("uk email"));
+
+        assertThat(service.resolveBusinessUserId(newUserToken("kc-uuid-dup", "taken@acme.example"))).isNull();
+
+        verify(userMapper, times(2)).insert(any(UserEntity.class));
+        verify(txManager, times(2)).rollback(any());
+        verify(txManager, never()).commit(any());
+    }
+
+    @Test
+    void blankEmailClaim_isStoredAsNull() {
+        service.resolveBusinessUserId(newUserToken("kc-uuid-blank", "  "));
+
+        ArgumentCaptor<UserEntity> cap = ArgumentCaptor.forClass(UserEntity.class);
+        verify(userMapper).insert(cap.capture());
+        assertThat(cap.getValue().getEmail()).isNull();
+    }
 }

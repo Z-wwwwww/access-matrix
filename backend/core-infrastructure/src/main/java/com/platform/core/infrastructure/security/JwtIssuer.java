@@ -20,6 +20,8 @@ public class JwtIssuer {
     public static final Duration ACCESS_TTL = Duration.ofMinutes(15);
     public static final String ISSUER = "core-service";
     public static final String CLAIM_ROLE_IDS = "rid";
+    /** RFC 8693 actor claim: who is acting as the subject. Only support-session tokens carry it. */
+    public static final String CLAIM_ACT = "act";
 
     private final JwtEncoder encoder;
     private final AppSecurityProperties props;
@@ -102,7 +104,7 @@ public class JwtIssuer {
                 .claim(props.jwt().tenantClaim(), targetTenantId)
                 .claim(props.jwt().authoritiesClaim(), scopeClaim == null ? "" : scopeClaim)
                 .claim(CLAIM_ROLE_IDS, roleIds == null ? "" : String.join(",", roleIds))
-                .claim("act", actClaim == null ? Map.of() : actClaim)
+                .claim(CLAIM_ACT, actClaim == null ? Map.of() : actClaim)
                 .build();
 
         JwsHeader header = JwsHeader.with(() -> "HS256").build();

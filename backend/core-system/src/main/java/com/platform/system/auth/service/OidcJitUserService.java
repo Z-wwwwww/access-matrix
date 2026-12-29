@@ -9,14 +9,15 @@ import com.platform.core.infrastructure.security.OidcUserResolver;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.PasswordResetTokenMapper;
 import com.platform.system.auth.mapper.UserMapper;
-import com.platform.system.rbac.mapper.RoleMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Just-In-Time provisioning of a business {@code core_auth_user} row from a
@@ -59,9 +60,9 @@ public class OidcJitUserService implements OidcUserResolver {
     private final UserMapper userMapper;
     /** Only for the "already migrated off SSO" guard on the legacy-bind branch. */
     private final PasswordResetTokenMapper resetTokenMapper;
-    private final RoleMapper roleMapper;
     private final BuiltInRoleLookup roleLookup;
     private final NumberingService numberingService;
+    private final TransactionTemplate tx;
 
     /**
      * Defaults match {@link com.platform.core.infrastructure.config.properties.AppSecurityProperties.Jwt}
@@ -96,19 +97,40 @@ public class OidcJitUserService implements OidcUserResolver {
     @Value("${app.security.oidc.issuer-base-uri:}")
     private String expectedIssuerBase;
 
-    public OidcJitUserService(UserMapper userMapper, RoleMapper roleMapper,
-                              BuiltInRoleLookup roleLookup, NumberingService numberingService,
-                              PasswordResetTokenMapper resetTokenMapper) {
+    public OidcJitUserService(UserMapper userMapper, BuiltInRoleLookup roleLookup,
+                              NumberingService numberingService,
+                              PasswordResetTokenMapper resetTokenMapper,
+                              PlatformTransactionManager txManager) {
         this.userMapper = userMapper;
         this.resetTokenMapper = resetTokenMapper;
-        this.roleMapper = roleMapper;
         this.roleLookup = roleLookup;
         this.numberingService = numberingService;
+        this.tx = new TransactionTemplate(txManager);
     }
 
+    /**
+     * Two parallel first requests of a new user both try to insert it. The loser resolves
+     * once more and finds the winner's row. PostgreSQL aborts a transaction at the failed
+     * INSERT, so each attempt gets its own.
+     */
     @Override
-    @Transactional
     public String resolveBusinessUserId(Jwt jwt) {
+        try {
+            return tx.execute(status -> resolve(jwt));
+        } catch (DuplicateKeyException lostRace) {
+            try {
+                return tx.execute(status -> resolve(jwt));
+            } catch (DuplicateKeyException e) {
+                log.warn("OIDC JIT: refusing to provision (tenant {}, keycloak id {}) — the new row violates a "
+                                + "unique index; most likely this Keycloak user's e-mail already belongs to "
+                                + "another user of the tenant: {}",
+                        jwt.getClaimAsString(tenantClaim), jwt.getSubject(), e.getMostSpecificCause().getMessage());
+                return null;
+            }
+        }
+    }
+
+    private String resolve(Jwt jwt) {
         // Skip JIT for non-OIDC tokens (HS256 break-glass tokens from
         // AdminAuthController). Their subject is already the business ULID,
         // so we return it directly — CoreRequestContextFilter's caller will
@@ -164,16 +186,16 @@ public class OidcJitUserService implements OidcUserResolver {
         // Reaching this branch means the user successfully completed SSO
         // login (KC verified credentials, signed an RS256 token, we got it
         // here). That's our trigger to clean up the legacy password_hash
-        // for non-super-admin users — at this point keeping the stale
+        // for ordinary users — at this point keeping the stale
         // bcrypt around would be the source of all the divergence headaches
         // we documented in docs/migration-password-to-sso.md. After this
         // UPDATE the row looks byte-identical to a fresh OIDC JIT user
         // (`password_hash=NULL`, `keycloak_id=<kcId>`), achieving the
         // "as if always OIDC" final state the migration runbook promises.
         //
-        // Super-admin exemption: any user that holds the SUPER_ADMIN role
-        // keeps their password_hash so they can still break-glass when KC
-        // is unreachable. The exemption is exactly the same one the
+        // Exemption: whoever may hold a break-glass password (tenant super
+        // admin, Platform Admin) keeps their password_hash for when KC is
+        // unreachable. The exemption is exactly the same one the
         // post-migration cleanup SQL in the runbook uses, just applied
         // continuously rather than as a one-shot.
         String username = jwt.getClaimAsString(usernameClaim);
@@ -188,7 +210,7 @@ public class OidcJitUserService implements OidcUserResolver {
             // onto that victim's row, after which the fast path above resolves
             // every request from the SSO user to the VICTIM's business user id
             // (their roles, their dept, their data scope) — and, unless the
-            // victim is SUPER_ADMIN, the same UPDATE nulls their password_hash,
+            // victim is a break-glass holder, the same UPDATE nulls their password_hash,
             // destroying the break-glass credential. See UserMapper for the
             // full note; (tenant_id, username) is uniquely indexed, so the exact
             // match is also what this branch's javadoc already claims to do.
@@ -217,18 +239,18 @@ public class OidcJitUserService implements OidcUserResolver {
                 // entity setter + updateById path would also work for
                 // keycloak_id alone, but for nullable password_hash MP's
                 // NOT_NULL field strategy would strip the SET column).
-                boolean isSuperAdmin = isSuperAdmin(legacy.getId(), tid);
+                boolean keepHash = keepsPasswordHash(legacy.getId(), tid);
                 UpdateWrapper<UserEntity> upd = new UpdateWrapper<UserEntity>()
                         .eq("id", legacy.getId())
                         .eq("tenant_id", tid)
                         .set("keycloak_id", kcId)
                         .set("update_user", "oidc-jit-bind");
-                if (!isSuperAdmin) {
+                if (!keepHash) {
                     upd.set("password_hash", null);
                 }
                 userMapper.update(null, upd);
-                if (isSuperAdmin) {
-                    log.info("OIDC JIT: bound super-admin {} (tenant {}) to keycloak id {} — password_hash preserved for break-glass",
+                if (keepHash) {
+                    log.info("OIDC JIT: bound break-glass holder {} (tenant {}) to keycloak id {} — password_hash preserved for break-glass",
                             legacy.getId(), tid, kcId);
                 } else {
                     log.info("OIDC JIT: bound legacy user {} (tenant {}) to keycloak id {} — password_hash cleared",
@@ -264,7 +286,9 @@ public class OidcJitUserService implements OidcUserResolver {
             return null;
         }
         fresh.setUsername(candidate);
-        fresh.setEmail(jwt.getClaimAsString("email"));
+        // Blank is "no value": stored as '' it would collide with the next user without e-mail.
+        String email = jwt.getClaimAsString("email");
+        fresh.setEmail(email == null || email.isBlank() ? null : email);
         // OIDC standard claims: prefer "name"; fall back to "given_name + family_name".
         String display = jwt.getClaimAsString("name");
         if (display == null || display.isBlank()) {
@@ -344,23 +368,14 @@ public class OidcJitUserService implements OidcUserResolver {
         return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
     }
 
-    /**
-     * Does this user hold the SUPER_ADMIN role in the given tenant?
-     * Resolves the tenant's SUPER_ADMIN role id via {@link BuiltInRoleLookup}
-     * (cached, tenant-scoped) and checks the user's role bindings. The
-     * role-bindings table is small per user so the bindings query is cheap.
-     */
-    private boolean isSuperAdmin(String userId, String tenantId) {
+    private boolean keepsPasswordHash(String userId, String tenantId) {
         try {
-            String superId = roleLookup.superAdminRoleId(tenantId);
-            if (superId == null) return false;
-            return roleMapper.findRoleIdsByUserId(userId, tenantId).contains(superId);
+            return roleLookup.mayHoldBreakGlass(userId, tenantId);
         } catch (Exception e) {
             // If the role lookup itself fails, err on the side of caution
-            // and treat the user as super-admin — keeping their break-glass
-            // hash is much less damaging than accidentally clearing the
-            // hash of an actual admin during a transient DB hiccup.
-            log.warn("OIDC JIT: super-admin check failed for {} in {} ({}), preserving password_hash defensively",
+            // and keep the hash — much less damaging than accidentally
+            // clearing an actual admin's during a transient DB hiccup.
+            log.warn("OIDC JIT: break-glass role check failed for {} in {} ({}), preserving password_hash defensively",
                     userId, tenantId, e.toString());
             return true;
         }

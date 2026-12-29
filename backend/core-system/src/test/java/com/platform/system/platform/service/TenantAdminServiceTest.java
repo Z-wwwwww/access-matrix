@@ -595,7 +595,7 @@ class TenantAdminServiceTest {
 
         service.suspend("id-acme");
 
-        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(realmService, tenantMapper);
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(realmService, tenantMapper, sessionTermination);
         inOrder.verify(realmService).disableRealm("acme");
         @SuppressWarnings("unchecked")
         ArgumentCaptor<UpdateWrapper<TenantEntity>> cap = ArgumentCaptor.forClass(UpdateWrapper.class);
@@ -603,9 +603,22 @@ class TenantAdminServiceTest {
         // status=0, mark stays 1 (distinct from softDelete which sets mark=0).
         assertThat(cap.getValue().getSqlSet()).contains("status=");
         assertThat(cap.getValue().getSqlSet()).doesNotContain("mark=");
-        // Existing sessions of the tenant are terminated NOW (tenant-wide kick) —
-        // realm-disable alone only blocks new logins, not in-flight access tokens.
-        verify(sessionTermination).terminateTenant("acme");
+        // Existing sessions of the tenant are terminated NOW (tenant-wide kick + KC
+        // logout-all) — realm-disable alone only blocks new logins, not in-flight
+        // access tokens. After the disable: before it, a new session could still open.
+        inOrder.verify(sessionTermination).terminateTenant("acme");
+    }
+
+    @Test
+    void suspend_realmDisableFails_nothingElseHappens() {
+        when(tenantMapper.selectById("id-acme")).thenReturn(row("id-acme", "acme"));
+        org.mockito.Mockito.doThrow(new IllegalStateException("KC down")).when(realmService).disableRealm("acme");
+
+        assertThatThrownBy(() -> service.suspend("id-acme")).isInstanceOf(BusinessException.class);
+
+        // Still active on both sides, so nobody is logged out either.
+        verify(tenantMapper, never()).update(any(), any());
+        verify(sessionTermination, never()).terminateTenant(any());
     }
 
     @Test
@@ -618,6 +631,7 @@ class TenantAdminServiceTest {
 
         verify(realmService, never()).disableRealm(any());
         verify(tenantMapper, never()).update(any(), any());
+        verify(sessionTermination, never()).terminateTenant(any());
     }
 
     @Test
@@ -645,8 +659,8 @@ class TenantAdminServiceTest {
         inOrder.verify(tenantMapper).update(org.mockito.ArgumentMatchers.isNull(), cap.capture());
         assertThat(cap.getValue().getSqlSet()).contains("status=");
         assertThat(cap.getValue().getParamNameValuePairs().values()).contains(1);
-        // The tenant-wide kick is lifted so its users can log in again.
-        verify(sessionTermination).reactivateTenant("acme");
+        // The kick from the suspend stays — lifting it would revive old sessions.
+        org.mockito.Mockito.verifyNoInteractions(sessionTermination);
     }
 
     @Test

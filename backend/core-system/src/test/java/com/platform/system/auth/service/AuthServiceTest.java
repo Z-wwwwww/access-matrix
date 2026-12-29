@@ -1,7 +1,10 @@
 package com.platform.system.auth.service;
 
 import com.platform.core.common.context.RequestContext;
+import com.platform.core.common.error.BusinessException;
+import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.security.BuiltInRoles;
+import com.platform.core.infrastructure.cache.CacheInvalidators;
 import com.platform.core.infrastructure.config.properties.AppMailProperties;
 import com.platform.core.infrastructure.mail.MailService;
 import com.platform.core.infrastructure.security.AccountLockoutService;
@@ -11,14 +14,15 @@ import com.platform.core.infrastructure.security.RefreshTokenStore;
 import com.platform.system.auth.dto.TokenResponse;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
+import com.platform.system.rbac.entity.RoleEntity;
 import com.platform.system.rbac.mapper.RoleMapper;
+import com.platform.system.rbac.service.BuiltInRoleLookup;
 import com.platform.system.rbac.service.PermissionQueryService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -30,6 +34,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -51,9 +57,8 @@ import static org.mockito.Mockito.when;
  * <ul>
  *   <li>OIDC mode + super-admin + has email → alert fires</li>
  *   <li>OIDC mode + super-admin + no email → no alert, no exception</li>
- *   <li>OIDC mode + non-super-admin → alert STILL fires (with a warn log
- *       — this should not happen by design but if it does, the affected
- *       user wants to know)</li>
+ *   <li>OIDC mode + non-super-admin without a Keycloak link → alert STILL
+ *       fires; with a link the login itself is refused</li>
  *   <li>password / permit-all mode → no alert (regular login path)</li>
  *   <li>login failure (bad creds) → no alert (never reaches the line)</li>
  *   <li>mail.sendHtmlAsync throws → login still succeeds</li>
@@ -71,7 +76,6 @@ class AuthServiceTest {
     @Mock LoginAuditService auditService;
     @Mock PermissionQueryService permissionQueryService;
     @Mock RoleMapper roleMapper;
-    @Mock com.platform.system.rbac.service.BuiltInRoleLookup roleLookup;
     @Mock ForceLogoutService forceLogoutService;
     @Mock com.platform.system.platform.mapper.TenantMapper tenantMapper;
     @Mock MailService mailService;
@@ -79,12 +83,17 @@ class AuthServiceTest {
     @Mock com.platform.core.infrastructure.audit.OpLogSink opLogSink;
     @Mock com.platform.core.infrastructure.security.ClientIpResolver clientIpResolver;
 
-    @InjectMocks AuthService service;
+    private AuthService service;
 
     private HttpServletRequest req;
 
     @BeforeEach
     void setUp() {
+        // The real lookup, so these tests run against the real break-glass rule.
+        service = new AuthService(userMapper, encoder, jwtIssuer, refreshStore, lockoutService,
+                auditService, permissionQueryService, roleMapper,
+                new BuiltInRoleLookup(roleMapper, CacheInvalidators.local()),
+                forceLogoutService, tenantMapper, mailService, mailProps, opLogSink, clientIpResolver);
         req = mock(HttpServletRequest.class);
         when(req.getHeader("User-Agent")).thenReturn("test-agent/1.0");
         when(req.getRemoteAddr()).thenReturn("10.0.0.1");
@@ -110,10 +119,11 @@ class AuthServiceTest {
         when(refreshStore.issue(any(), any())).thenReturn("test-refresh-token");
         when(permissionQueryService.loadUserPermissions(any())).thenReturn(Set.of());
         when(roleMapper.findRoleIdsByUserId(any(), any())).thenReturn(List.of());
-        // Match the demo tenant the test fixture uses. Super-admin tests
-        // additionally stub findRoleIdsByUserId to RETURN SUPER_ADMIN_ID so
-        // the .contains() check inside AuthService.notifyOnboarding passes.
-        when(roleLookup.superAdminRoleId("demo")).thenReturn(BuiltInRoles.SUPER_ADMIN_ID);
+        // The demo tenant's super-admin role. Super-admin tests additionally stub
+        // findRoleIdsByUserId to return its id.
+        RoleEntity demoSuperAdmin = new RoleEntity();
+        demoSuperAdmin.setId(BuiltInRoles.SUPER_ADMIN_ID);
+        when(roleMapper.selectOne(any())).thenReturn(demoSuperAdmin);
     }
 
     @AfterEach
@@ -180,9 +190,8 @@ class AuthServiceTest {
 
     @Test
     void oidcMode_nonSuperAdminLoginSuccess_stillFiresAlert() {
-        // Should not happen by design (their password_hash should be NULL
-        // after JIT bind), but if a future bug repopulates it, the affected
-        // user wants to know more than anyone else — alert them.
+        // No Keycloak link: the SSO→password reverse migration. The password
+        // login stays open for them, and they still get the alert.
         ReflectionTestUtils.setField(service, "securityMode", "oidc");
         UserEntity user = successfulUserRow();
         stubLoginSuccess(user);
@@ -260,5 +269,172 @@ class AuthServiceTest {
                         () -> service.login("demo-admin", "RightPassword", req))
                 .isInstanceOf(com.platform.core.common.error.BusinessException.class)
                 .hasMessageContaining("error.auth.tenantSuspended");
+    }
+
+    // ─── OIDC mode: a leftover local hash must not open a way past SSO ───
+
+    @Test
+    void oidcMode_linkedOrdinaryUser_isAnsweredLikeAWrongPassword() {
+        ReflectionTestUtils.setField(service, "securityMode", "oidc");
+        UserEntity user = successfulUserRow();
+        user.setKeycloakId("kc-1");
+        stubLoginSuccess(user);
+
+        assertThatThrownBy(() -> service.login("demo-admin", "RightPassword", req))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.errorCode()).isEqualTo(ErrorCode.BAD_CREDENTIALS);
+                    assertThat(e).hasMessage("Bad credentials");
+                });
+
+        verify(lockoutService).recordFailure("demo", "demo-admin");
+        verify(auditService).record("demo", "ULID-USER-26", "demo-admin", "10.0.0.1", "test-agent/1.0", false, "sso-only");
+        verify(refreshStore, never()).issue(any(), any());
+    }
+
+    @Test
+    void oidcMode_linkedSuperAdmin_keepsBreakGlass() {
+        ReflectionTestUtils.setField(service, "securityMode", "oidc");
+        UserEntity user = successfulUserRow();
+        user.setKeycloakId("kc-1");
+        stubLoginSuccess(user);
+        when(roleMapper.findRoleIdsByUserId("ULID-USER-26", "demo"))
+                .thenReturn(List.of(BuiltInRoles.SUPER_ADMIN_ID));
+
+        assertThat(service.login("demo-admin", "RightPassword", req).tokens()).isNotNull();
+    }
+
+    @Test
+    void oidcMode_linkedPlatformAdmin_keepsBreakGlass() {
+        // The system tenant has no SUPER_ADMIN role; its administrator is "ops".
+        ReflectionTestUtils.setField(service, "securityMode", "oidc");
+        when(roleMapper.selectOne(any())).thenReturn(null);
+        RequestContext.set("system", null, null, Locale.JAPAN, "test-trace");
+        UserEntity ops = successfulUserRow();
+        ops.setTenantId("system");
+        ops.setUsername("ops");
+        ops.setKeycloakId("kc-ops");
+        when(userMapper.findByIdentifier("system", "ops")).thenReturn(ops);
+        when(encoder.matches("RightPassword", ops.getPasswordHash())).thenReturn(true);
+        when(roleMapper.findRoleIdsByUserId("ULID-USER-26", "system"))
+                .thenReturn(List.of(BuiltInRoles.PLATFORM_ADMIN_ID));
+
+        assertThat(service.login("ops", "RightPassword", req).tokens()).isNotNull();
+    }
+
+    @Test
+    void oidcMode_roleLookupFailsForTheAlert_stillAlertsAndLogsIn() {
+        ReflectionTestUtils.setField(service, "securityMode", "oidc");
+        stubLoginSuccess(successfulUserRow());   // no Keycloak link, so only the alert asks for the role
+        when(roleMapper.selectOne(any())).thenThrow(new RuntimeException("DB blip"));
+
+        assertThat(service.login("demo-admin", "RightPassword", req).tokens()).isNotNull();
+        verify(mailService).sendHtmlAsync(eq("demo-admin@example.com"), any(), any(), any(Object[].class), any(), any());
+    }
+
+    @Test
+    void passwordMode_linkedOrdinaryUser_logsInNormally() {
+        // Rolled back from OIDC: the rows are still linked, SSO is gone.
+        ReflectionTestUtils.setField(service, "securityMode", "jwt");
+        UserEntity user = successfulUserRow();
+        user.setKeycloakId("kc-1");
+        stubLoginSuccess(user);
+
+        assertThat(service.login("demo-admin", "RightPassword", req).tokens()).isNotNull();
+    }
+
+    // ─── refresh vs. the kick, which outlives re-enable / resume ─────────
+
+    private void stubRefreshToken(long issuedAt) {
+        when(refreshStore.rotate("rt")).thenReturn(java.util.Optional.of(
+                new RefreshTokenStore.Holder("ULID-USER-26", "demo", issuedAt)));
+        when(userMapper.findByIdAndTenant("ULID-USER-26", "demo")).thenReturn(successfulUserRow());
+    }
+
+    @Test
+    void refresh_fromBeforeATenantSuspend_staysDeadAfterTheResume() {
+        stubRefreshToken(1_000L);
+        when(forceLogoutService.tenantKickOutAt("demo")).thenReturn(1_000L);
+
+        assertThatThrownBy(() -> service.refresh("rt"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.UNAUTHORIZED));
+    }
+
+    @Test
+    void refresh_fromALoginAfterTheKick_worksWhileTheKickIsStillThere() {
+        stubRefreshToken(1_001L);
+        when(forceLogoutService.kickOutAt("ULID-USER-26")).thenReturn(1_000L);
+        when(forceLogoutService.tenantKickOutAt("demo")).thenReturn(1_000L);
+
+        assertThat(service.refresh("rt")).isNotNull();
+    }
+
+    // ─── refresh follows the same SSO-only rule as login ─────────────────
+
+    private void stubRefreshOf(String tenantId, String keycloakId, String... roleIds) {
+        UserEntity user = successfulUserRow();
+        user.setTenantId(tenantId);
+        user.setKeycloakId(keycloakId);
+        when(refreshStore.rotate("rt")).thenReturn(java.util.Optional.of(
+                new RefreshTokenStore.Holder("ULID-USER-26", tenantId, 1_000L)));
+        when(userMapper.findByIdAndTenant("ULID-USER-26", tenantId)).thenReturn(user);
+        when(roleMapper.findRoleIdsByUserId("ULID-USER-26", tenantId)).thenReturn(List.of(roleIds));
+    }
+
+    @Test
+    void refresh_oidcMode_linkedOrdinaryUser_isAnsweredLikeAnInvalidToken() {
+        ReflectionTestUtils.setField(service, "securityMode", "oidc");
+        stubRefreshOf("demo", "kc-1", "SOME-CUSTOM-ROLE");
+
+        assertThatThrownBy(() -> service.refresh("rt"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.errorCode()).isEqualTo(ErrorCode.INVALID_TOKEN);
+                    assertThat(e).hasMessage("Invalid refresh token");
+                });
+        verify(refreshStore, never()).issue(any(), any());
+    }
+
+    @Test
+    void refresh_oidcMode_platformOperator_isRefusedToo() {
+        ReflectionTestUtils.setField(service, "securityMode", "oidc");
+        when(roleMapper.selectOne(any())).thenReturn(null);
+        stubRefreshOf("system", "kc-op", BuiltInRoles.PLATFORM_OPERATOR_ID);
+
+        assertThatThrownBy(() -> service.refresh("rt"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.INVALID_TOKEN));
+    }
+
+    @Test
+    void refresh_oidcMode_linkedSuperAdmin_continues() {
+        ReflectionTestUtils.setField(service, "securityMode", "oidc");
+        stubRefreshOf("demo", "kc-1", BuiltInRoles.SUPER_ADMIN_ID);
+
+        assertThat(service.refresh("rt")).isNotNull();
+    }
+
+    @Test
+    void refresh_oidcMode_linkedPlatformAdmin_continues() {
+        ReflectionTestUtils.setField(service, "securityMode", "oidc");
+        when(roleMapper.selectOne(any())).thenReturn(null);
+        stubRefreshOf("system", "kc-ops", BuiltInRoles.PLATFORM_ADMIN_ID);
+
+        assertThat(service.refresh("rt")).isNotNull();
+    }
+
+    @Test
+    void refresh_oidcMode_userWithoutKeycloakLink_continues() {
+        ReflectionTestUtils.setField(service, "securityMode", "oidc");
+        stubRefreshOf("demo", null);
+
+        assertThat(service.refresh("rt")).isNotNull();
+    }
+
+    @Test
+    void refresh_passwordMode_linkedOrdinaryUser_continues() {
+        ReflectionTestUtils.setField(service, "securityMode", "jwt");
+        stubRefreshOf("demo", "kc-1");
+
+        assertThat(service.refresh("rt")).isNotNull();
     }
 }

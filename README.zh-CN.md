@@ -32,7 +32,7 @@ access-matrix/
 | **支持会话 (impersonation)** | 短时 JWT 让运营以租户 SUPER_ADMIN 身份排查工单；RFC 8693 `act` claim + `[support]` 用户名前缀双重留痕 |
 | **用户开通** | 邀请邮件（用户自设密码）/ 直接创建（管理员设临时密码）双模式 |
 | **password ↔ SSO 双向迁移** | 改一行 yml + 重启 = 全员自动迁移；幂等、可回滚；业务 ULID / 角色 / 审计全保留 |
-| **Break-Glass 应急凭据** | super-admin 专属"应急密码"，独立于 IdP；自家 UI 自助轮换；KC 挂掉时通过 5 击 hot-zone + `/auth/login` 进入 |
+| **Break-Glass 应急凭据** | 租户超管与平台管理员专属"应急密码"，独立于 IdP；自家 UI 自助轮换；KC 挂掉时通过 5 击 hot-zone + `/auth/login` 进入 |
 | **强制下线** | `ForceLogoutService` + Redis 黑名单，权限变更立即生效 |
 | **审计** | `@OpLog` 注解 → `core_oplog` 表异步落库 |
 | **国际化** | 邮件模板 5 语言（ja_JP / en / zh_CN / zh_TW / ko_KR），UI 同步 |
@@ -111,7 +111,7 @@ npm install && npm run dev
 | [data-scope demo](docs/data-scope-demo.md) | 5 种数据范围实际效果演示（5 个 demo 用户） |
 | [Keycloak setup](infra/keycloak/README.md) | 本地 Keycloak 启动 + realm 配置 |
 | [**`system` realm（平台运维）**](docs/system-realm.md) | 平台运营专用的隐形 realm + 租户生命周期 + 支持会话 |
-| [**Break-Glass 应急凭据**](docs/break-glass.md) | super-admin 独立应急密码 |
+| [**Break-Glass 应急凭据**](docs/break-glass.md) | 管理员独立应急密码 |
 | [**鉴权迁移 (password ↔ SSO)**](docs/migration.md) | 双向、零数据损失迁移 runbook |
 
 模块级（给开发者看）：

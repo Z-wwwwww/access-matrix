@@ -157,9 +157,13 @@ public class AuthService {
             throw new BusinessException(ErrorCode.BAD_CREDENTIALS, "Bad credentials");
         }
 
-        if (!encoder.matches(password, user.getPasswordHash())) {
+        // An SSO-only account gets exactly the wrong-password treatment, so nothing
+        // tells the caller that the leftover password was right.
+        String refusal = !encoder.matches(password, user.getPasswordHash()) ? "bad-credentials"
+                : isSsoOnly(user) ? "sso-only" : null;
+        if (refusal != null) {
             lockoutService.recordFailure(tenantId, identifier);
-            auditService.record(tenantId, user.getId(), identifier, clientIp, userAgent, false, "bad-credentials");
+            auditService.record(tenantId, user.getId(), identifier, clientIp, userAgent, false, refusal);
             throw new BusinessException(ErrorCode.BAD_CREDENTIALS, "Bad credentials");
         }
 
@@ -187,6 +191,18 @@ public class AuthService {
     }
 
     /**
+     * In OIDC mode Keycloak owns the credential of every linked account, so a
+     * local hash still on the row must not open a way past SSO. Exempt are the
+     * break-glass holders and accounts without a Keycloak link (the SSO→password
+     * reverse migration, see {@code PasswordResetController}).
+     */
+    private boolean isSsoOnly(UserEntity user) {
+        return "oidc".equalsIgnoreCase(securityMode)
+                && user.getKeycloakId() != null && !user.getKeycloakId().isBlank()
+                && !roleLookup.mayHoldBreakGlass(user.getId(), user.getTenantId());
+    }
+
+    /**
      * Fire-and-forget alert email to the user themselves when /auth/login
      * succeeded under OIDC mode (= break-glass was used). Best-effort:
      * mail failure must NOT roll back the successful login — the operator
@@ -208,26 +224,21 @@ public class AuthService {
                         user.getId(), user.getTenantId());
                 return;
             }
-            // Belt-and-braces role check. By design only super-admins should
-            // reach this branch (their password_hash is preserved by
-            // OidcJitUserService while everyone else's is NULLed on bind),
-            // but if a future bug accidentally repopulates a non-admin row's
-            // hash we want to know — log loudly AND still alert the user
-            // so they can rotate.
-            boolean isSuperAdmin;
+            // A linked account without break-glass rights was refused in login()
+            // (isSsoOnly), so anyone else here has no Keycloak link — expected
+            // only after the SSO→password reverse migration. Log it AND still
+            // alert the user so they can rotate.
+            boolean breakGlassHolder;
             try {
-                String superId = roleLookup.superAdminRoleId(user.getTenantId());
-                isSuperAdmin = superId != null
-                        && roleMapper.findRoleIdsByUserId(user.getId(), user.getTenantId())
-                                .contains(superId);
+                breakGlassHolder = roleLookup.mayHoldBreakGlass(user.getId(), user.getTenantId());
             } catch (Exception e) {
                 log.warn("[break-glass] role lookup failed for {} ({}), assuming non-super-admin",
                         user.getId(), e.toString());
-                isSuperAdmin = false;
+                breakGlassHolder = false;
             }
-            if (!isSuperAdmin) {
+            if (!breakGlassHolder) {
                 log.error("[break-glass] NON-SUPER-ADMIN user {} (tenant {}, username {}) successfully used "
-                                + "/auth/login in OIDC mode — investigate why their password_hash is populated",
+                                + "/auth/login in OIDC mode — expected only after the SSO->password reverse migration",
                         user.getId(), user.getTenantId(), user.getUsername());
                 // Still notify them — if their hash was set without their
                 // knowledge, the alert is even more important.
@@ -297,8 +308,11 @@ public class AuthService {
         // Force-logout cuts off /auth/refresh too — otherwise a kicked-out user
         // could ride their old refresh token to a fresh access token. A legacy
         // entry without issuedAt is treated as "issued before any conceivable
-        // kick" so it always loses to a non-zero kickOutAt.
-        long kickAt = forceLogoutService.kickOutAt(userId);
+        // kick" so it always loses to a non-zero kickOutAt. The tenant-wide kick
+        // counts too: assertTenantActive below stops refusing once the tenant is
+        // resumed, and a session from before the suspend must stay dead then.
+        long kickAt = Math.max(forceLogoutService.kickOutAt(userId),
+                forceLogoutService.tenantKickOutAt(holder.tenantId()));
         if (kickAt > 0 && holder.issuedAtEpochSec() <= kickAt) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "Session terminated by administrator");
         }
@@ -329,6 +343,10 @@ public class AuthService {
             UserEntity user = userMapper.findByIdAndTenant(userId, holder.tenantId());
             if (user == null) {
                 throw new BusinessException(ErrorCode.INVALID_TOKEN, "User not found");
+            }
+            // A session opened with a local password ends here once its account is SSO-only.
+            if (isSsoOnly(user)) {
+                throw new BusinessException(ErrorCode.INVALID_TOKEN, "Invalid refresh token");
             }
             if (user.getStatus() == null || user.getStatus() != 1) {
                 throw new BusinessException(ErrorCode.ACCOUNT_DISABLED, "Account is disabled");

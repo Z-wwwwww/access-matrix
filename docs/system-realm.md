@@ -182,14 +182,18 @@ SUPER_ADMIN。
 ### 暂停 (POST /platform/tenants/{id}/suspend)
 
 - `status` 由 1 翻成 0；`mark` 保持 1
-- KC realm 的 `enabled` 翻成 false（活动会话在下次刷新时被踢；
-  新登录被拒）
+- 已签发的 access token 从下一个请求起被拒（租户级 kick）
+- SSO 模式：先把 KC realm 的 `enabled` 翻成 false（新登录和续期都被拒），
+  再结束该 realm 的全部 KC 会话（`logout-all`）。禁用 realm 失败则整个暂停
+  失败、租户保持 active；结束会话失败只记一条 WARN，暂停照常完成 ——
+  这时要在恢复之前到 KC 管理台的 Sessions 里手动登出全部会话
 - 租户仍在列表里可见，带"Suspended"徽章
 - 可通过 Resume 反转
 
 ### 恢复 (POST /platform/tenants/{id}/resume)
 
 - `status` 由 0 翻成 1；KC realm 的 `enabled` 回到 true
+- 暂停前的会话不会复活：旧 access token 和 refresh token 都无效，用户要重新登录
 - 幂等（对已 active 的租户调用是无操作）
 
 ### 硬删 (DELETE /platform/tenants/{id})
@@ -202,7 +206,7 @@ SUPER_ADMIN。
 - 请求体必须包含 `confirmCode`，且与租户的 `tenant_code` 精确一致。
   前端按这个同一个键入匹配来 gate；后端会再校验一次，免得有人
   挂着 curl 偷偷塞个 path-id 蒙混过关。
-- 内置租户（`system`、`demo`）拒绝。
+- 内置租户 `system` 拒绝；`demo` 是普通示例租户，可以删除。
 
 **顺序（先 DB）**：
 1. 按 FK 安全顺序（关联表 → 父表 → 用户表 → 辅助表），
@@ -288,13 +292,15 @@ v1 版本里我们直接用现成的 SUPER_ADMIN —— `[support]` 前缀 +
 
 - **只支持 FULL 模式** —— 签发出的 token 拿的是 `tenant:*`，包含写入。
   READ_ONLY 模式（scope 收窄为 `*:read`）作为 follow-up 在跟踪；
-  现在审计轨迹是防止误写的唯一保护。
+  现在审计轨迹是防止误写的唯一保护。例外：修改管理员本人身份或凭据的
+  接口（`PUT /user/me/profile`、`POST /me/break-glass-password`）拒绝
+  带 `act` claim 的 token，否则运维能把 30 分钟的会话变成永久访问。
 - **没有服务端撤销列表**。在 UI 上"终止"只是把 token 在客户端丢掉。
   在后端，token 在到 `exp`（30 分钟）之前都仍然有效。把
   `session_id` 加进 `ForceLogoutService` 的 Redis 踢出集合就能补上
   这个口子 —— 一个小 follow-up。
-- **内置租户被拒绝**。`system` 和 `demo` 不能作为支持会话的目标
-  —— 没有运营上的理由这样做，而一旦出错波及面也很大。硬编码拒绝。
+- **`system` 租户被拒绝**，不能作为支持会话的目标 —— 它没有业务
+  SUPER_ADMIN 可以代入。硬编码拒绝。`demo` 是普通示例租户，可以代入。
 - **前端不自动续期**。30 分钟设计上覆盖一次分诊；没有 extend/renew
   接口。如果一次会话确实需要更长，就 terminate 然后重新开始
   （会生成新的 `session_id` 和一条新的 oplog，保留可问责性）。

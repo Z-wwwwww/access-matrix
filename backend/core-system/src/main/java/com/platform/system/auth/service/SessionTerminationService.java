@@ -68,33 +68,39 @@ public class SessionTerminationService {
      * <ul>
      *   <li>disable → kick in-flight tokens, disable the KC user (KC refuses the
      *       login) and end the live KC session;</li>
-     *   <li>enable → clear the kick and re-enable the KC user.</li>
+     *   <li>enable → re-enable the KC user. The kick stays: it only rejects tokens
+     *       issued up to that moment, so a fresh login passes while the sessions from
+     *       before the disable stay dead.</li>
      * </ul>
      * Callers ({@code UserAdminService} / {@code PlatformUserAdminService}) own the
      * DB {@code status} write + their domain guards; the side-effects live here.
      */
     public void applyEnabled(String userId, boolean enabled) {
         if (userId == null || userId.isBlank()) return;
-        if (enabled) {
-            forceLogout.clear(userId);
-        } else {
-            forceLogout.kickOut(userId);
-        }
+        if (!enabled) forceLogout.kickOut(userId);
         withKcUser(userId, (kc, tenant, kcId) -> {
             kc.setEnabled(tenant, kcId, enabled);
             if (!enabled) kc.logoutUser(tenant, kcId);   // end the live SSO session
         });
     }
 
-    /** Force-log-out every user of a tenant (tenant suspended). KC realm is disabled
-        separately, so an SSO re-login into the suspended realm is already blocked. */
+    /**
+     * Force-log-out every user of a tenant (tenant suspended). Call it AFTER disabling
+     * the KC realm, so that no session can open behind it. The kick alone is not enough:
+     * once the realm is enabled again, a surviving KC session renews to a token issued
+     * after the kick. Best-effort like the per-user logout.
+     */
     public void terminateTenant(String tenantCode) {
         forceLogout.kickOutTenant(tenantCode);
-    }
-
-    /** Clear a tenant-wide kick (tenant resumed). */
-    public void reactivateTenant(String tenantCode) {
-        forceLogout.clearTenant(tenantCode);
+        KeycloakUserService kc = kcProvider.getIfAvailable();
+        if (kc == null) return;   // non-oidc mode: nothing to do
+        try {
+            kc.logoutAllUsers(tenantCode);
+        } catch (RuntimeException e) {
+            log.warn("[session] could not end the Keycloak sessions of tenant {} (local kick still applied) — "
+                            + "they can renew once the tenant is resumed; sign them out in the Keycloak console: {}",
+                    tenantCode, e.toString());
+        }
     }
 
     /** A Keycloak action against a resolved (tenant, keycloakId). */
@@ -118,7 +124,7 @@ public class SessionTerminationService {
         } catch (EmptyResultDataAccessException e) {
             // user row gone (hard-deleted) — nothing to do
         } catch (RuntimeException e) {
-            // best-effort: the local kick/clear already stands; log for visibility
+            // best-effort: the local kick already stands; log for visibility
             log.warn("[session] Keycloak side-effect failed for user {} (local state still applied): {}",
                     userId, e.toString());
         }

@@ -115,7 +115,7 @@ public interface UserMapper extends BaseMapper<UserEntity> {
      * The bind then wrote the SSO user's {@code keycloak_id} onto the victim's
      * row, so from the next request on the fast path resolved the SSO user to
      * the VICTIM's business user id — inheriting their roles, department and
-     * data scope — and, unless the victim held SUPER_ADMIN, nulled their
+     * data scope — and, unless the victim was a break-glass holder, nulled their
      * {@code password_hash}, destroying their break-glass credential. With
      * {@code LIMIT 1} and no ORDER BY, which row won was unspecified.
      *

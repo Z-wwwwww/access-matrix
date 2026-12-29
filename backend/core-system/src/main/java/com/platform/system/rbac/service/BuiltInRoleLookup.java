@@ -3,6 +3,7 @@ package com.platform.system.rbac.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
+import com.platform.core.common.security.BuiltInRoles;
 import com.platform.core.infrastructure.cache.CacheInvalidator;
 import com.platform.system.rbac.entity.RoleEntity;
 import com.platform.system.rbac.mapper.RoleMapper;
@@ -25,9 +26,9 @@ import java.util.Optional;
  * false for those tenants, disabling 4 important guards:
  *
  * <ul>
- *   <li>{@code AuthService} break-glass alert eligibility</li>
+ *   <li>{@code AuthService} password login in OIDC mode, and the break-glass alert</li>
  *   <li>{@code OidcJitUserService} password_hash preservation on JIT bind</li>
- *   <li>{@code BreakGlassController} super-admin gate</li>
+ *   <li>{@code BreakGlassController} who may set a break-glass password</li>
  *   <li>{@code UserAdminService} "last active SUPER_ADMIN" deletion guard</li>
  * </ul>
  *
@@ -94,6 +95,18 @@ public class BuiltInRoleLookup {
     public String superAdminRoleId(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) return null;
         return superAdminCache.get(tenantId).orElse(null);
+    }
+
+    /**
+     * Whether the user may hold a break-glass password: the tenant's super admin, or the
+     * Platform Admin of the {@code system} tenant, which has no super-admin role. Platform
+     * Operators may not. A failed lookup throws; what that means is the caller's decision.
+     */
+    public boolean mayHoldBreakGlass(String userId, String tenantId) {
+        List<String> roleIds = roleMapper.findRoleIdsByUserId(userId, tenantId);
+        String superId = superAdminRoleId(tenantId);
+        return roleIds.contains(BuiltInRoles.PLATFORM_ADMIN_ID)
+                || (superId != null && roleIds.contains(superId));
     }
 
     /**

@@ -1,9 +1,8 @@
 <script setup>
 /**
- * Break-glass credential management dialog. Only ever shown to users
- * holding the SUPER_ADMIN role (`*:*` permission) — AppHeader gates the
- * trigger on `hasPermission('*:*')` and the backend re-verifies the role
- * on every call.
+ * Break-glass credential management dialog for the tenant super admin and
+ * the Platform Admin — AppHeader gates the trigger on `hasPermission('*:*')`
+ * and the backend verifies the role on every call.
  *
  * The dialog leads with a deliberate explanation of what this password
  * IS and IS NOT, because the concept doesn't map onto users' existing

@@ -11,7 +11,6 @@ import com.platform.core.common.security.RequiresPermission;
 import com.platform.core.infrastructure.security.PasswordPolicyService;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
-import com.platform.system.rbac.mapper.RoleMapper;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -28,7 +27,7 @@ import java.time.OffsetDateTime;
 import java.util.Map;
 
 /**
- * Self-service break-glass credential management for super-admin users.
+ * Self-service break-glass credential management for the tenant super admin and the Platform Admin.
  *
  * <h3>What is the break-glass password?</h3>
  * <p>In OIDC mode, regular users authenticate via Keycloak — their daily
@@ -45,11 +44,12 @@ import java.util.Map;
  * Keycloak); they are not synced and they should NOT be the same.
  *
  * <h3>Who gets one</h3>
- * Only users holding the SUPER_ADMIN role. The {@code OidcJitUserService}
- * bind path explicitly preserves their {@code password_hash} during SSO
- * migration; for everyone else the hash is cleared on first SSO login,
- * making this endpoint a no-op (and explicitly rejected — see role guard
- * in {@link #setBreakGlassPassword}).
+ * {@link BuiltInRoleLookup#mayHoldBreakGlass}: the tenant's super admin, and
+ * the Platform Admin ({@code ops}) of the {@code system} tenant. Platform
+ * Operators do not. The {@code OidcJitUserService} bind path preserves the
+ * holders' {@code password_hash} during SSO migration; for everyone else the
+ * hash is cleared on first SSO login, {@code AuthService} refuses the password
+ * login, and this controller refuses to set one.
  *
  * <h3>Endpoints</h3>
  * <ul>
@@ -79,18 +79,15 @@ public class BreakGlassController {
     private static final Logger log = LoggerFactory.getLogger(BreakGlassController.class);
 
     private final UserMapper userMapper;
-    private final RoleMapper roleMapper;
     private final BuiltInRoleLookup roleLookup;
     private final PasswordEncoder encoder;
     private final PasswordPolicyService passwordPolicy;
 
     public BreakGlassController(UserMapper userMapper,
-                                RoleMapper roleMapper,
                                 BuiltInRoleLookup roleLookup,
                                 PasswordEncoder encoder,
                                 PasswordPolicyService passwordPolicy) {
         this.userMapper = userMapper;
-        this.roleMapper = roleMapper;
         this.roleLookup = roleLookup;
         this.encoder = encoder;
         this.passwordPolicy = passwordPolicy;
@@ -103,9 +100,9 @@ public class BreakGlassController {
      * an attacker could correlate with leaked credentials).
      */
     @GetMapping("/status")
-    @RequiresPermission("*:*")    // super-admin only
+    @RequiresPermission("*:*")
     public JsonResult<Map<String, Object>> status() {
-        String userId = requireSuperAdmin();
+        String userId = requireBreakGlassHolder();
         UserEntity row = userMapper.selectById(userId);
         boolean configured = row != null
                 && row.getPasswordHash() != null
@@ -116,17 +113,16 @@ public class BreakGlassController {
     }
 
     /**
-     * Set / rotate the caller's break-glass password. The caller MUST be
-     * a super-admin (enforced both via {@code @RequiresPermission("*:*")}
-     * AND a defence-in-depth role check, since "*:*" is the catch-all
-     * permission grant — checking the actual role binding makes the
-     * intent explicit and survives a future permission re-org).
+     * Set / rotate the caller's break-glass password. The permission alone does
+     * not decide: Platform Operators hold {@code *:*} too, the role check in
+     * {@link #requireBreakGlassHolder} keeps them out.
      */
     @PostMapping
     @RequiresPermission("*:*")
     @OpLog(module = "system", action = "auth.breakGlassSet", targetType = "user")
     public JsonResult<Void> setBreakGlassPassword(@Valid @RequestBody SetBreakGlassRequest req) {
-        String userId = requireSuperAdmin();
+        RequestContext.refuseSupportSession();
+        String userId = requireBreakGlassHolder();
         String tenantId = RequestContext.tenantIdOrDefault();
 
         // Same policy gate as every other password write. HIBP is on by
@@ -143,43 +139,36 @@ public class BreakGlassController {
                         .set("update_user", "self-break-glass-set")
                         .set("update_time", OffsetDateTime.now()));
 
-        log.info("[break-glass] super-admin {} (tenant {}) rotated their break-glass password",
+        log.info("[break-glass] {} (tenant {}) rotated their break-glass password",
                 userId, tenantId);
         return JsonResult.ok();
     }
 
     /**
-     * Resolve the current request's user id and verify they hold the
-     * SUPER_ADMIN role. Returns the user id on success, throws otherwise.
-     * The role check is the authoritative gate; {@code @RequiresPermission("*:*")}
-     * is a catch-all that future re-orgs might widen, so we don't rely on
-     * it alone for this security-relevant endpoint.
+     * The current user's id if they may hold a break-glass password, otherwise throws.
      */
-    private String requireSuperAdmin() {
+    private String requireBreakGlassHolder() {
         String userId = RequestContext.userId();
         if (userId == null || userId.isBlank()) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "Not authenticated");
         }
         String tenantId = RequestContext.tenantIdOrDefault();
-        boolean isSuperAdmin;
+        boolean holder;
         try {
-            String superId = roleLookup.superAdminRoleId(tenantId);
-            isSuperAdmin = superId != null
-                    && roleMapper.findRoleIdsByUserId(userId, tenantId).contains(superId);
+            holder = roleLookup.mayHoldBreakGlass(userId, tenantId);
         } catch (Exception e) {
-            // Conservative: a transient role-lookup failure is treated as
-            // "not super-admin" rather than "yes admin" — break-glass is
-            // security-sensitive enough that a failed check should refuse,
-            // not allow. Opposite default of the OidcJitUserService check,
-            // which protects EXISTING super-admins from accidental hash
-            // clearing — here we're guarding a write, not preserving state.
+            // Conservative: break-glass is security-sensitive enough that a
+            // failed check should refuse, not allow. Opposite default of the
+            // OidcJitUserService check, which protects EXISTING holders from
+            // accidental hash clearing — here we're guarding a write, not
+            // preserving state.
             log.warn("[break-glass] role-lookup failed for {} ({}) — refusing", userId, e.toString());
             throw new BusinessException(ErrorCode.FORBIDDEN,
-                    "Could not verify super-admin role; refusing for safety");
+                    "Could not verify the break-glass role; refusing for safety");
         }
-        if (!isSuperAdmin) {
+        if (!holder) {
             throw new BusinessException(ErrorCode.FORBIDDEN,
-                    "Break-glass credentials are only available to super-admin users. "
+                    "Break-glass credentials are only available to the tenant super-admin and the platform admin. "
                             + "Regular users authenticate exclusively via SSO; when SSO is down, please wait.");
         }
         return userId;

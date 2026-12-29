@@ -55,7 +55,8 @@ export default {
     },
     auth: {
       sessionTerminated: '工作階段已被管理員終止，請重新登入',
-      tenantSuspended: '租戶已被停用，無法登入'
+      tenantSuspended: '租戶已被停用，無法登入',
+      supportSessionForbidden: '支援工作階段中不能修改管理員本人的個人資料或應急密碼，請由管理員本人登入後操作'
     },
     keycloak: {
       operationFailed: 'Keycloak 拒絕了該操作(可能不符合使用者名稱長度/格式等策略),請檢查輸入'
@@ -247,6 +248,7 @@ export default {
     message: {
       enterUsername: '請輸入使用者名稱',
       enterPassword: '請輸入密碼',
+      invalidTenant: '租戶名稱無效：只能包含字母、數字和連字號（-），且不能以連字號開頭或結尾，最長 63 個字元',
       loginFailed: '登入失敗',
       sessionExpired: '工作階段已過期或已被登出，請重新登入。',
       noAccess: '您的帳號暫無可存取的頁面，請聯絡管理員為您指派角色。',
@@ -588,7 +590,7 @@ export default {
     intro: {
       what: '這是一組僅用於「應急」的密碼，專門在 Keycloak（SSO）無法使用時用來登入系統。',
       howDifferent: '它與您日常使用的 SSO 密碼（保存在 Keycloak）完全獨立，兩者不會同步。請勿使用相同的密碼。',
-      whenUsed: '僅在 KC 故障等 SSO 無法存取時，透過 /login 的密碼欄位使用。只有超級管理員擁有此密碼。'
+      whenUsed: '僅在 KC 故障等 SSO 無法存取時，透過 /login 的密碼欄位使用。只有租戶超級管理員和平台管理員擁有此密碼。'
     },
     status: {
       configured: '目前已設定應急密碼',

@@ -255,7 +255,7 @@ public class PlatformUserAdminService {
         Target t = requireManageable(id);
         jdbc.update("UPDATE core_auth_user SET status = ?, update_time = ? WHERE id = ?",
                 enabled ? 1 : 0, OffsetDateTime.now(), t.id());
-        // Session + Keycloak side-effects (KC user enable/disable, kick/clear, end
+        // Session + Keycloak side-effects (KC user enable/disable, kick + end
         // session on disable) are owned by SessionTerminationService — the SAME
         // path the business-user console uses, so the two can't drift apart.
         sessionTermination.applyEnabled(t.id(), enabled);

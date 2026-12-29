@@ -55,7 +55,8 @@ export default {
     },
     auth: {
       sessionTerminated: 'Your session was ended by an administrator. Please sign in again.',
-      tenantSuspended: 'This tenant is suspended; sign-in is disabled'
+      tenantSuspended: 'This tenant is suspended; sign-in is disabled',
+      supportSessionForbidden: 'The administrator\'s own profile and break-glass password cannot be changed in a support session. The administrator has to sign in and change them'
     },
     keycloak: {
       operationFailed: 'Keycloak rejected the operation (it may violate a username length/format policy); please check your input'
@@ -247,6 +248,7 @@ export default {
     message: {
       enterUsername: 'Please enter your username',
       enterPassword: 'Please enter your password',
+      invalidTenant: 'Invalid tenant name: use only letters, digits and hyphens, no hyphen at the start or end, at most 63 characters',
       loginFailed: 'Login failed',
       sessionExpired: 'Your session has expired or was signed out. Please sign in again.',
       noAccess: 'Your account has no accessible pages yet. Please contact your administrator to be assigned a role.',
@@ -588,7 +590,7 @@ export default {
     intro: {
       what: 'This is an emergency-only password used to log in to the system when Keycloak (SSO) is unavailable.',
       howDifferent: 'It is SEPARATE from your daily SSO password (which lives in Keycloak) and the two are NOT synced. Do not reuse the same value.',
-      whenUsed: 'Use it via the legacy /login password field only when SSO is unreachable. Only super-admin users have one.'
+      whenUsed: 'Use it via the legacy /login password field only when SSO is unreachable. Only the tenant super admin and the platform admin have one.'
     },
     status: {
       configured: 'A break-glass password is currently configured.',

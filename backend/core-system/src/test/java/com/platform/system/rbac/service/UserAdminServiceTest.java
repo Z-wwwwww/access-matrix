@@ -471,6 +471,169 @@ class UserAdminServiceTest {
         verify(sessionTermination).applyEnabled("u1", true);
     }
 
+    // ─── the edit form also carries the status ──────────────────────────
+
+    @Test
+    void update_disabling_hasTheSameEffectsAsTheToggle() {
+        editable("u1");
+
+        service.update("u1", new UserDto.UpdateRequest(null, null, null, 0));
+
+        verify(sessionTermination).applyEnabled("u1", false);
+        verify(cacheService).evictUser("u1");
+    }
+
+    @Test
+    void update_enabling_reEnablesTheKeycloakUser() {
+        editable("u1").setStatus(0);
+
+        service.update("u1", new UserDto.UpdateRequest(null, null, null, 1));
+
+        verify(sessionTermination).applyEnabled("u1", true);
+    }
+
+    @Test
+    void update_withAnUnchangedStatus_leavesSessionsAlone() {
+        editable("u1");
+
+        // The form always sends the status, whatever was edited.
+        service.update("u1", new UserDto.UpdateRequest(null, "Alice New", null, 1));
+
+        org.mockito.Mockito.verifyNoInteractions(sessionTermination);
+    }
+
+    @Test
+    void update_thatLostARace_doesNotEndTheSession() {
+        editable("u1");
+        when(userMapper.updateById(any(UserEntity.class))).thenReturn(0);
+
+        assertThatThrownBy(() -> service.update("u1", new UserDto.UpdateRequest(null, null, null, 0)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.common.concurrentEdit");
+
+        org.mockito.Mockito.verifyNoInteractions(sessionTermination);
+    }
+
+    // ─── blank e-mail / department = no value = NULL ────────────────────
+
+    private UserEntity editable(String id) {
+        UserEntity u = user(id, "alice");
+        u.setEmail("alice@example.com");
+        u.setDeptId("d1");
+        u.setKeycloakId("kc-1");
+        when(userMapper.selectById(id)).thenReturn(u);
+        // Mockito answers 0 for an unstubbed Integer, which reads as "is super admin".
+        org.mockito.Mockito.lenient()
+                .when(userRoleMapper.existsActiveLink(id, BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
+        return u;
+    }
+
+    private UserEntity created(UserDto.CreateRequest req) {
+        when(userMapper.selectCount(any())).thenReturn(0L);
+        service.create(req);
+        ArgumentCaptor<UserEntity> row = ArgumentCaptor.forClass(UserEntity.class);
+        verify(userMapper).insert(row.capture());
+        return row.getValue();
+    }
+
+    @Test
+    void create_storesABlankEmailAndDeptAsNull() {
+        UserEntity row = created(new UserDto.CreateRequest(
+                "bob", "Secret#123", "", "Bob", "", 1, UserDto.ProvisionMode.DIRECT));
+
+        assertThat(row.getEmail()).isNull();
+        assertThat(row.getDeptId()).isNull();
+    }
+
+    @Test
+    void create_invite_stillRequiresAnEmail() {
+        assertThatThrownBy(() -> service.create(new UserDto.CreateRequest(
+                "bob", null, "", "Bob", "", 1, UserDto.ProvisionMode.INVITE)))
+                .hasMessage("error.user.emailRequired");
+    }
+
+    @Test
+    void update_nullLeavesEmailAndDept_blankClearsThem() {
+        UserEntity u = editable("u1");
+
+        service.update("u1", new UserDto.UpdateRequest(null, null, null, null));
+        assertThat(u.getEmail()).isEqualTo("alice@example.com");
+        assertThat(u.getDeptId()).isEqualTo("d1");
+
+        service.update("u1", new UserDto.UpdateRequest("", null, "", null));
+        assertThat(u.getEmail()).isNull();
+        assertThat(u.getDeptId()).isNull();
+    }
+
+    @Test
+    void update_clearingTheEmail_clearsItInKeycloakToo() {
+        editable("u1");
+        KeycloakUserService kc = org.mockito.Mockito.mock(KeycloakUserService.class);
+        when(keycloakProvider.getIfAvailable()).thenReturn(kc);
+
+        service.update("u1", new UserDto.UpdateRequest("", null, null, null));
+
+        // "" is what Keycloak reads as "remove"; it ignores a null.
+        verify(kc).updateEmail("acme", "kc-1", "");
+        verify(kc, never()).updateProfile(any(), any(), any(), any());
+    }
+
+    @Test
+    void update_blankEmailOfAUserWithoutOne_doesNotCallKeycloak() {
+        editable("u1").setEmail(null);
+
+        service.update("u1", new UserDto.UpdateRequest("", null, null, null));
+
+        verify(keycloakProvider, never()).getIfAvailable();
+    }
+
+    @Test
+    void updateOwnProfile_blankClearsTheEmail() {
+        UserEntity me = editable("tester");
+
+        service.updateOwnProfile(new UserDto.ProfileUpdateRequest("", null));
+
+        assertThat(me.getEmail()).isNull();
+        assertThat(me.getDeptId()).isEqualTo("d1");
+    }
+
+    @Test
+    void changeDept_nullLeavesTheDept_blankClearsIt() {
+        UserEntity u = editable("u1");
+
+        service.changeDept("u1", null);
+        assertThat(u.getDeptId()).isEqualTo("d1");
+
+        service.changeDept("u1", "");
+        assertThat(u.getDeptId()).isNull();
+    }
+
+    // ─── who owns the initial password ──────────────────────────────────
+
+    @Test
+    void create_direct_withKeycloak_storesNoLocalHash() {
+        KeycloakUserService kc = org.mockito.Mockito.mock(KeycloakUserService.class);
+        when(keycloakProvider.getIfAvailable()).thenReturn(kc);
+        when(kc.createUser("acme", "bob", null, "Bob", "Secret#123")).thenReturn("kc-bob");
+
+        UserEntity row = created(new UserDto.CreateRequest(
+                "bob", "Secret#123", "", "Bob", null, 1, UserDto.ProvisionMode.DIRECT));
+
+        assertThat(row.getKeycloakId()).isEqualTo("kc-bob");
+        assertThat(row.getPasswordHash()).isNull();
+        verify(encoder, never()).encode(any());
+    }
+
+    @Test
+    void create_direct_withoutKeycloak_storesTheHash() {
+        when(encoder.encode("Secret#123")).thenReturn("hash");
+
+        UserEntity row = created(new UserDto.CreateRequest(
+                "bob", "Secret#123", null, "Bob", null, 1, UserDto.ProvisionMode.DIRECT));
+
+        assertThat(row.getPasswordHash()).isEqualTo("hash");
+    }
+
     // ─── admin password reset (aligned with the platform-user console) ──
     // The admin never types a password: the service rotates a generated temp
     // password (KC temporary=true in OIDC mode / local hash in legacy mode),

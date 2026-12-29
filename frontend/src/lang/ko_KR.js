@@ -55,7 +55,8 @@ export default {
     },
     auth: {
       sessionTerminated: '관리자에 의해 세션이 종료되었습니다. 다시 로그인해 주세요',
-      tenantSuspended: '테넌트가 정지되어 로그인할 수 없습니다'
+      tenantSuspended: '테넌트가 정지되어 로그인할 수 없습니다',
+      supportSessionForbidden: '지원 세션에서는 관리자 본인의 프로필이나 비상용 비밀번호를 변경할 수 없습니다. 관리자 본인이 로그인하여 변경하세요'
     },
     keycloak: {
       operationFailed: 'Keycloak가 작업을 거부했습니다(사용자명 길이/형식 정책 위반 가능). 입력을 확인하세요'
@@ -247,6 +248,7 @@ export default {
     message: {
       enterUsername: '사용자명을 입력하세요',
       enterPassword: '비밀번호를 입력하세요',
+      invalidTenant: '테넌트 이름이 올바르지 않습니다. 영문자, 숫자, 하이픈(-)만 사용할 수 있고 하이픈으로 시작하거나 끝날 수 없습니다(최대 63자)',
       loginFailed: '로그인에 실패했습니다',
       sessionExpired: '세션이 만료되었거나 로그아웃되었습니다. 다시 로그인하세요.',
       noAccess: '계정에 아직 접근 가능한 페이지가 없습니다. 관리자에게 역할 할당을 요청하세요.',
@@ -588,7 +590,7 @@ export default {
     intro: {
       what: 'Keycloak(SSO)을 사용할 수 없을 때 시스템에 로그인하기 위한 비상용 전용 비밀번호입니다.',
       howDifferent: '평소 SSO 로그인에 사용하는 비밀번호(Keycloak 관리)와는 별개이며 동기화되지 않습니다. 같은 비밀번호를 사용하지 마십시오.',
-      whenUsed: 'KC 장애 등 SSO 를 사용할 수 없을 때 /login 의 비밀번호 필드로만 사용됩니다. 슈퍼 관리자만 보유합니다.'
+      whenUsed: 'KC 장애 등 SSO 를 사용할 수 없을 때 /login 의 비밀번호 필드로만 사용됩니다. 테넌트 슈퍼 관리자와 플랫폼 관리자만 보유합니다.'
     },
     status: {
       configured: '비상용 비밀번호가 설정되어 있습니다',

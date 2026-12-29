@@ -94,6 +94,7 @@ public class UserController {
     @PutMapping("/me/profile")
     @OpLog(module = "system", action = "profile.update", targetType = "user")
     public JsonResult<Void> updateMyProfile(@Valid @RequestBody UserDto.ProfileUpdateRequest req) {
+        RequestContext.refuseSupportSession();
         userAdminService.updateOwnProfile(req);
         return JsonResult.ok();
     }

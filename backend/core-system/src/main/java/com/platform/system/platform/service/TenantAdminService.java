@@ -772,7 +772,8 @@ public class TenantAdminService {
         // Terminate every active session of the tenant NOW — disabling the realm
         // only blocks NEW logins, but already-issued (self-contained) access tokens
         // keep working until they expire. The tenant-wide kick makes the
-        // ForceLogoutFilter reject them on the very next request.
+        // ForceLogoutFilter reject them on the very next request; ending the KC
+        // sessions keeps them from renewing after a resume.
         sessionTermination.terminateTenant(row.getTenantCode());
         log.info("[tenant] suspended tenant '{}' (id={})", row.getTenantCode(), id);
     }
@@ -803,8 +804,6 @@ public class TenantAdminService {
                         .set("status", TenantStatus.ACTIVE.code())
                         .set("update_user", "platform-admin")
                         .set("update_time", OffsetDateTime.now()));
-        // Lift the tenant-wide kick so the tenant's users can log in again.
-        sessionTermination.reactivateTenant(row.getTenantCode());
         log.info("[tenant] resumed tenant '{}' (id={})", row.getTenantCode(), id);
     }
 

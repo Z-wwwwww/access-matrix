@@ -13,11 +13,14 @@ import com.platform.system.security.SystemPermissions;
 import com.platform.system.rbac.service.UserAdminService;
 import com.platform.core.infrastructure.security.AccountLockoutService;
 import jakarta.validation.Valid;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.stream.Stream;
 
 /**
  * Account-state endpoints that sit OUTSIDE the user CRUD console: lockout
@@ -59,10 +62,15 @@ public class AdminAuthController {
         // DELIBERATELY disabled — and it did so bypassing every guard that owns
         // that field (assertNotSelf / assertNotProtectedAdmin) and, worse,
         // without SessionTerminationService.applyEnabled, leaving the DB
-        // "enabled" while Keycloak still refuses the login and the force-logout
-        // kick stays in place. Re-enabling is PUT /admin/user/{id}/status
-        // (user:update), not a side effect of auth:unlock.
-        lockoutService.reset(tenant(), body.username());
+        // "enabled" while Keycloak still refuses the login. Re-enabling is
+        // PUT /admin/user/{id}/status (user:update), not a side effect of
+        // auth:unlock.
+        //
+        // Failures are counted per identifier as typed at login, so the lock may
+        // sit under any of the three the user can log in with.
+        Stream.of(user.getUsername(), user.getEmail(), user.getUserNo())
+                .filter(StringUtils::hasText)
+                .forEach(identifier -> lockoutService.reset(tenant(), identifier));
         return JsonResult.ok();
     }
 

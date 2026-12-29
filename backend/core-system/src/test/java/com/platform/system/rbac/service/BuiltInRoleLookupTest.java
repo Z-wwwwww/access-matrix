@@ -1,6 +1,7 @@
 package com.platform.system.rbac.service;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.platform.core.common.security.BuiltInRoles;
 import com.platform.core.infrastructure.cache.CacheInvalidators;
 import com.platform.system.rbac.entity.RoleEntity;
 import com.platform.system.rbac.mapper.RoleMapper;
@@ -9,7 +10,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -106,5 +110,37 @@ class BuiltInRoleLookupTest {
         assertThat(l.superAdminRoleId("   ")).isNull();
 
         verify(roleMapper, org.mockito.Mockito.never()).selectOne(any());
+    }
+
+    // ─── who may hold a break-glass password ─────────────────────────────
+
+    private boolean mayHoldBreakGlass(String tenantId, String... roleIds) {
+        when(roleMapper.findRoleIdsByUserId("U-1", tenantId)).thenReturn(List.of(roleIds));
+        return lookup().mayHoldBreakGlass("U-1", tenantId);
+    }
+
+    @Test
+    void breakGlass_tenantSuperAdmin_yes_otherTenantUsers_no() {
+        when(roleMapper.selectOne(any())).thenReturn(role("ACME-SUPER-ID"));
+
+        assertThat(mayHoldBreakGlass("acme", "ACME-CUSTOM-ID", "ACME-SUPER-ID")).isTrue();
+        assertThat(mayHoldBreakGlass("acme", "ACME-CUSTOM-ID")).isFalse();
+        assertThat(mayHoldBreakGlass("acme")).isFalse();
+    }
+
+    @Test
+    void breakGlass_systemTenant_platformAdminYes_operatorNo() {
+        // The system tenant has no "Super Administrator" role.
+        when(roleMapper.selectOne(any())).thenReturn(null);
+
+        assertThat(mayHoldBreakGlass("system", BuiltInRoles.PLATFORM_ADMIN_ID)).isTrue();
+        assertThat(mayHoldBreakGlass("system", BuiltInRoles.PLATFORM_OPERATOR_ID)).isFalse();
+    }
+
+    @Test
+    void breakGlass_failedLookup_isLeftToTheCaller() {
+        when(roleMapper.findRoleIdsByUserId("U-1", "acme")).thenThrow(new RuntimeException("DB blip"));
+
+        assertThatThrownBy(() -> lookup().mayHoldBreakGlass("U-1", "acme")).hasMessage("DB blip");
     }
 }

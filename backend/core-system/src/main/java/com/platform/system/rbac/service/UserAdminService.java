@@ -170,15 +170,16 @@ public class UserAdminService {
         UserEntity u = new UserEntity();
         u.setId(IdGenerator.ulid());
         u.setUsername(req.username());
-        u.setEmail(req.email());
-        // Legacy password column — only filled in DIRECT mode for the
-        // (mode=password) fallback path. OIDC users authenticate via Keycloak.
-        if (mode == UserDto.ProvisionMode.DIRECT) {
+        u.setEmail(blankToNull(req.email()));
+        // When Keycloak is wired it owns the credential: a local hash next to it
+        // would be a second password that /auth/login accepts past SSO.
+        KeycloakUserService keycloak = keycloakProvider.getIfAvailable();
+        if (mode == UserDto.ProvisionMode.DIRECT && keycloak == null) {
             u.setPasswordHash(encoder.encode(req.password()));
         }
         u.setUserNo(numberingService.next(USER_NO_KBN, tenantId));
         u.setDisplayName(req.displayName());
-        u.setDeptId(req.deptId());
+        u.setDeptId(blankToNull(req.deptId()));
         Integer status = req.status() == null ? CommonStatus.ENABLED.code() : req.status();
         DictEnum.requireValid(CommonStatus.class, status, "status");
         u.setStatus(status);
@@ -186,14 +187,13 @@ public class UserAdminService {
         // Side-effect: provision in Keycloak first when oidc is on, so we can
         // store keycloak_id on the row we insert. On Keycloak failure we never
         // touch the business DB → no half-created users.
-        KeycloakUserService keycloak = keycloakProvider.getIfAvailable();
         String kcId = null;
         if (keycloak != null) {
             // For INVITE the Keycloak user has no credentials yet; setPassword
             // is called from the invite-acceptance endpoint after the user
             // chooses their password.
             String tempPw = (mode == UserDto.ProvisionMode.DIRECT) ? req.password() : null;
-            kcId = keycloak.createUser(tenantId, req.username(), req.email(), req.displayName(), tempPw);
+            kcId = keycloak.createUser(tenantId, req.username(), u.getEmail(), req.displayName(), tempPw);
             u.setKeycloakId(kcId);
         }
 
@@ -326,7 +326,7 @@ public class UserAdminService {
         UserEntity u = require(me);
         assertEmailAvailable(req.email(), me);
         syncKeycloakProfile(u, req.email(), req.displayName());
-        if (req.email() != null) u.setEmail(req.email());
+        if (req.email() != null) u.setEmail(blankToNull(req.email()));
         if (req.displayName() != null) u.setDisplayName(req.displayName());
         ConcurrentEdit.requireApplied(userMapper.updateById(u));
         cacheService.evictUser(me);
@@ -344,16 +344,17 @@ public class UserAdminService {
         assertNotProtectedAdmin(u);
         assertEmailAvailable(req.email(), id);
         syncKeycloakProfile(u, req.email(), req.displayName());
-        if (req.email() != null) u.setEmail(req.email());
+        if (req.email() != null) u.setEmail(blankToNull(req.email()));
         // userNo は採番（read-only）。クライアントから来ても無視（DTO にも無い）。
         if (req.displayName() != null) u.setDisplayName(req.displayName());
-        if (req.deptId() != null) u.setDeptId(req.deptId());
+        if (req.deptId() != null) u.setDeptId(blankToNull(req.deptId()));
+        boolean statusChanged = false;
         if (req.status() != null) {
             DictEnum.requireValid(CommonStatus.class, req.status(), "status");
+            statusChanged = !req.status().equals(u.getStatus());
             u.setStatus(req.status());
         }
-        ConcurrentEdit.requireApplied(userMapper.updateById(u));
-        cacheService.evictUser(id);
+        save(u, statusChanged);
     }
 
     @Transactional
@@ -660,7 +661,7 @@ public class UserAdminService {
         assertNotSelf(userId);
         UserEntity u = require(userId);
         assertNotProtectedAdmin(u);
-        u.setDeptId(deptId);
+        if (deptId != null) u.setDeptId(blankToNull(deptId));
         ConcurrentEdit.requireApplied(userMapper.updateById(u));
         cacheService.evictUser(userId);
     }
@@ -671,15 +672,28 @@ public class UserAdminService {
         DictEnum.requireValid(CommonStatus.class, status, "status");
         UserEntity u = require(userId);
         assertNotProtectedAdmin(u);
-        boolean enabling = status == CommonStatus.ENABLED.code();
         u.setStatus(status);
+        save(u, true);
+    }
+
+    /**
+     * Write the row and, when its enabled state was set, make tokens and the
+     * Keycloak user follow (a DB status=0 alone does NOT stop SSO).
+     */
+    private void save(UserEntity u, boolean applyStatus) {
         ConcurrentEdit.requireApplied(userMapper.updateById(u));
-        cacheService.evictUser(userId);
-        // All session/Keycloak side-effects of the enabled state live in one place
-        // (shared with the platform-user console): disable kicks tokens + disables
-        // the KC user (KC refuses the login — a DB status=0 alone does NOT stop SSO)
-        // + ends the KC session; enable clears the kick + re-enables the KC user.
-        sessionTermination.applyEnabled(userId, enabling);
+        cacheService.evictUser(u.getId());
+        if (applyStatus) {
+            sessionTermination.applyEnabled(u.getId(), u.getStatus() == CommonStatus.ENABLED.code());
+        }
+    }
+
+    /**
+     * "No value" is NULL: the unique e-mail index counts {@code ''}, and the
+     * CHAR(26) dept_id pads it to 26 blanks.
+     */
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s;
     }
 
     /**
@@ -730,15 +744,19 @@ public class UserAdminService {
      * <p>Called BEFORE the local write, KC-first like {@code create}: a KC
      * failure propagates (mapped to {@code error.keycloak.operationFailed})
      * and the DB row stays untouched, so the two never diverge. No-op when
-     * KC is off, the row has no Keycloak link, or both fields are absent.
+     * KC is off, the row has no Keycloak link, or no field is set or cleared.
      */
     private void syncKeycloakProfile(UserEntity u, String email, String displayName) {
         boolean hasEmail   = email != null && !email.isBlank();
         boolean hasDisplay = displayName != null && !displayName.isBlank();
-        if (!hasEmail && !hasDisplay) return;
+        boolean clearsEmail = email != null && !hasEmail && blankToNull(u.getEmail()) != null;
+        if (!hasEmail && !hasDisplay && !clearsEmail) return;
         KeycloakUserService keycloak = keycloakProvider.getIfAvailable();
         if (keycloak == null || u.getKeycloakId() == null || u.getKeycloakId().isBlank()) return;
-        keycloak.updateProfile(RequestContext.tenantIdOrDefault(), u.getKeycloakId(), email, displayName);
+        String realm = RequestContext.tenantIdOrDefault();
+        // Keycloak ignores a null e-mail and clears it on "" — updateProfile skips both.
+        if (clearsEmail) keycloak.updateEmail(realm, u.getKeycloakId(), "");
+        if (hasEmail || hasDisplay) keycloak.updateProfile(realm, u.getKeycloakId(), email, displayName);
     }
 
     private UserEntity require(String id) {

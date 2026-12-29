@@ -33,7 +33,7 @@ bcrypt → argon2id 的转换在数学上是不可能的（密码学哈希函数
 
 - 业务 `core_auth_user.id`（ULID —— 迁移前后不变）
 - `username`、`email`、`display_name`、`user_no`
-- 角色分配（`core_user_role`）
+- 角色分配（`core_rbac_user_role`）
 - 部门（`core_dept_user`）
 - 审计历史（`core_audit_log` / `core_op_log` 都以 `user_id` 为键）
 
@@ -44,7 +44,7 @@ bcrypt → argon2id 的转换在数学上是不可能的（密码学哈希函数
 | 组件 | 作用 |
 |---|---|
 | `core_auth_user.keycloak_id` 列（V21） | 可空的、指向 KC 用户 UUID 的外键，`(tenant_id, keycloak_id)` 上有部分唯一索引 |
-| `OidcJitUserService` 的 "bind path" | 首次 SSO 登录时，通过 `(tenant, username)` 查找遗留行，写入其 `keycloak_id`，并清空 `password_hash`（非超管），使该行最终与 JIT 配置出来的用户形态一致 |
+| `OidcJitUserService` 的 "bind path" | 首次 SSO 登录时，通过 `(tenant, username)` 查找遗留行，写入其 `keycloak_id`，并清空 `password_hash`（租户超管和平台管理员除外），使该行最终与 JIT 配置出来的用户形态一致 |
 | `KeycloakUserService.createUser` + `executeActionsEmail` | 将数据库用户镜像到 KC realm 并触发密码重置邮件 |
 | `PasswordToSsoMigrationService` | 对所有遗留行批量执行上述操作，幂等，多租户感知 |
 | `PasswordToSsoMigrationRunner` | 由 `app.migration.run-on-startup=password-to-sso` 触发的 `ApplicationRunner` |
@@ -167,7 +167,7 @@ app:
 
 `OidcJitUserService` 中的 bind path 做的不只是写 `keycloak_id`。
 每位用户首次 SSO 登录时，它 **同时** 会清空他们的 `password_hash`
-（除非他们持有 `SUPER_ADMIN`，这种情况下哈希会被保留，
+（除非他们是租户的 `SUPER_ADMIN` 或 `system` 租户的 Platform Admin，这种情况下哈希会被保留，
 以便在 KC 不可达时仍可应急登录）。
 这意味着被迁移的用户最终与新建的 JIT 用户在字节级别上一致 ——
 "如同始终都是 OIDC" 的最终状态会随着用户登录自动达成，
@@ -206,8 +206,8 @@ WHERE mark = 1
   AND keycloak_id IS NOT NULL
   AND password_hash IS NOT NULL
   AND id NOT IN (
-      SELECT user_id FROM core_user_role
-       WHERE role_id = '<SUPER_ADMIN role id>' AND mark = 1
+      SELECT user_id FROM core_rbac_user_role
+       WHERE role_id IN ('<SUPER_ADMIN role id>', '00000000000000000000ROLE50') AND mark = 1
   );
 
 -- Then run the update
@@ -219,10 +219,13 @@ UPDATE core_auth_user
    AND keycloak_id IS NOT NULL
    AND password_hash IS NOT NULL
    AND id NOT IN (
-       SELECT user_id FROM core_user_role
-        WHERE role_id = '<SUPER_ADMIN role id>' AND mark = 1
+       SELECT user_id FROM core_rbac_user_role
+        WHERE role_id IN ('<SUPER_ADMIN role id>', '00000000000000000000ROLE50') AND mark = 1
    );
 ```
+
+`SUPER_ADMIN` 的角色 id 每个租户各不相同，要把所涉租户的都列上；
+`…ROLE50` 是 `system` 租户的 Platform Admin。漏掉哪个，哪个管理员就失去应急登录。
 
 （V24 已将 `password_hash` 放宽为可为 NULL —— 无需另行 ALTER。）
 
@@ -416,7 +419,7 @@ COMMENT ON COLUMN core_auth_user.password_hash IS
 
 - 业务 `core_auth_user.id`（ULID —— 不变）。
 - `username`、`email`、`display_name`、`user_no`、`dept_id`、`status`。
-- 角色绑定（`core_user_role`）。
+- 角色绑定（`core_rbac_user_role`）。
 - 审计历史（`core_audit_log` / `core_op_log` 都以 `user_id` 为键）。
 
 需要用户操作的东西：

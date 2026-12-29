@@ -7,6 +7,7 @@ import { useMenuStore } from '@/stores/menu'
 import { useTabsStore } from '@/stores/tabs'
 import { User, Lock, Building, KeyRound, ShieldAlert, RefreshCw } from 'lucide-vue-next'
 import { beginLogin as beginSsoLogin, oidcConfig, stashReturnTo, keycloakForgotPasswordUrl, isSsoReachable, diagnoseSsoFailure, TENANT_RECOVERED_SS_KEY } from '@/utils/oidc'
+import { currentTenant, setTenantOverride } from '@/utils/tenant'
 
 const ssoConfig = oidcConfig()
 const ssoEnabled = ssoConfig.enabled
@@ -122,9 +123,8 @@ function relockPassword() {
 }
 
 // ─── form state (only used in password mode) ──────────────────────────────
-const TENANT_KEY = 'tenant_id'
 const form = ref({
-  tenant: localStorage.getItem(TENANT_KEY) || 'demo',
+  tenant: currentTenant(),
   username: '',
   password: ''
 })
@@ -143,12 +143,17 @@ async function handleLogin() {
     return
   }
 
+  // Tenant は X-Tenant-Id ヘッダ経由。request.js の interceptor はメモ化された currentTenant() を
+  // 読むため、localStorage への直接書き込みでは反映されない。
+  try {
+    setTenantOverride(form.value.tenant.trim().toLowerCase() || 'demo')
+  } catch {
+    errorMsg.value = t('login.message.invalidTenant')
+    return
+  }
+
   loading.value = true
   errorMsg.value = ''
-  // Tenant は X-Tenant-Id ヘッダ経由（request.js の interceptor が localStorage から読む）。
-  // ログイン直前に localStorage を更新し、その後のすべてのリクエストに反映させる。
-  const tenant = (form.value.tenant || 'demo').trim() || 'demo'
-  localStorage.setItem(TENANT_KEY, tenant)
   try {
     const res = await authStore.login({
       username: form.value.username,

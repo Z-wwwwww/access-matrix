@@ -16,7 +16,9 @@ import java.time.Instant;
  *
  * <p>TTL is 8 d — must outlive the longest refresh token ({@code REFRESH_TTL}
  * is 7 d) so a kicked-out user can't mint a fresh access token via /auth/refresh
- * after the kick entry has expired.
+ * after the kick entry has expired. There is no "clear": re-enabling a user or
+ * resuming a tenant must not revive the sessions the kick ended, and a login made
+ * after the kick passes anyway.
  */
 @Component
 public class ForceLogoutService {
@@ -54,16 +56,10 @@ public class ForceLogoutService {
         }
     }
 
-    /** Clear the kick — used by tests / admin "re-enable" flows. */
-    public void clear(String userId) {
-        if (userId == null || userId.isBlank()) return;
-        redis.delete(KEY_PREFIX + userId);
-    }
-
     // ── Tenant-wide kick ────────────────────────────────────────────────────
     // A single key per tenant terminates EVERY user of that tenant at once
     // (O(1), no per-user enumeration). Set on tenant suspend; the filter rejects
-    // any token of that tenant issued before the kick. Cleared on resume.
+    // any token of that tenant issued before the kick.
 
     /** Mark every user of {@code tenantCode} as force-logged-out at now. */
     public void kickOutTenant(String tenantCode) {
@@ -82,11 +78,5 @@ public class ForceLogoutService {
         } catch (NumberFormatException e) {
             return 0L;
         }
-    }
-
-    /** Clear the tenant-wide kick — used on tenant resume. */
-    public void clearTenant(String tenantCode) {
-        if (tenantCode == null || tenantCode.isBlank()) return;
-        redis.delete(TENANT_KEY_PREFIX + tenantCode);
     }
 }

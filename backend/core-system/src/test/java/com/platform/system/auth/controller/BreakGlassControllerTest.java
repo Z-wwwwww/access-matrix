@@ -5,16 +5,18 @@ import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.error.BusinessException;
 import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.security.BuiltInRoles;
+import com.platform.core.infrastructure.cache.CacheInvalidators;
 import com.platform.core.infrastructure.security.PasswordPolicyService;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
+import com.platform.system.rbac.entity.RoleEntity;
 import com.platform.system.rbac.mapper.RoleMapper;
+import com.platform.system.rbac.service.BuiltInRoleLookup;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -35,9 +37,10 @@ import static org.mockito.Mockito.when;
 
 /**
  * Pins the role-gating invariants of the break-glass self-service endpoint.
- * The whole reason this controller exists is to give super-admins a clean
- * way to manage their break-glass credential — letting a non-super-admin
- * call it would be a privilege-escalation footgun, so the guard MUST hold.
+ * The whole reason this controller exists is to give the tenant super-admin
+ * and the platform admin a clean way to manage their break-glass credential —
+ * letting anyone else call it would be a privilege-escalation footgun, so the
+ * guard MUST hold.
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -45,17 +48,18 @@ class BreakGlassControllerTest {
 
     @Mock UserMapper userMapper;
     @Mock RoleMapper roleMapper;
-    @Mock com.platform.system.rbac.service.BuiltInRoleLookup roleLookup;
     @Mock PasswordEncoder encoder;
     @Mock PasswordPolicyService passwordPolicy;
-    @InjectMocks BreakGlassController controller;
+    private BreakGlassController controller;
 
     @BeforeEach
     void setRequestContext() {
         RequestContext.set("demo", "ULID-CALLER", "alice", Locale.JAPAN, "test-trace");
-        // requireSuperAdmin now resolves the demo super-admin role id via lookup;
-        // mirror the pre-refactor "demo's SUPER_ADMIN_ID is the canonical answer".
-        when(roleLookup.superAdminRoleId("demo")).thenReturn(BuiltInRoles.SUPER_ADMIN_ID);
+        controller = new BreakGlassController(userMapper,
+                new BuiltInRoleLookup(roleMapper, CacheInvalidators.local()), encoder, passwordPolicy);
+        RoleEntity demoSuperAdmin = new RoleEntity();
+        demoSuperAdmin.setId(BuiltInRoles.SUPER_ADMIN_ID);
+        when(roleMapper.selectOne(any())).thenReturn(demoSuperAdmin);
     }
 
     @AfterEach
@@ -147,6 +151,44 @@ class BreakGlassControllerTest {
         // via 400 vs 403 timing differentials.
         verify(passwordPolicy, never()).validate(any());
         verify(encoder, never()).encode(any(String.class));
+        verify(userMapper, never()).update(any(), any());
+    }
+
+    /** A system-tenant caller holding just {@code roleId}; that tenant has no "Super Administrator" role. */
+    private void callAsSystemUser(String roleId) {
+        RequestContext.set("system", "ULID-CALLER", "ops", Locale.JAPAN, "test-trace");
+        when(roleMapper.selectOne(any())).thenReturn(null);
+        when(roleMapper.findRoleIdsByUserId("ULID-CALLER", "system")).thenReturn(List.of(roleId));
+    }
+
+    @Test
+    void setPassword_platformAdmin_isStored() {
+        callAsSystemUser(BuiltInRoles.PLATFORM_ADMIN_ID);
+        when(encoder.encode("NewBreakGlass!23")).thenReturn("$2a$12$newhash...");
+
+        controller.setBreakGlassPassword(
+                new BreakGlassController.SetBreakGlassRequest("NewBreakGlass!23"));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<UpdateWrapper<UserEntity>> cap = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(userMapper).update(isNull(), cap.capture());
+        assertThat(cap.getValue().getSqlSet()).contains("password_hash=");
+        assertThat(cap.getValue().getParamNameValuePairs().values()).contains("$2a$12$newhash...");
+    }
+
+    @Test
+    void platformOperator_isRefused() {
+        // Operators hold *:* as well, so @RequiresPermission lets them through to this check.
+        callAsSystemUser(BuiltInRoles.PLATFORM_OPERATOR_ID);
+
+        assertThatThrownBy(() -> controller.status())
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+        assertThatThrownBy(() -> controller.setBreakGlassPassword(
+                new BreakGlassController.SetBreakGlassRequest("NewBreakGlass!23")))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+
         verify(userMapper, never()).update(any(), any());
     }
 

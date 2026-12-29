@@ -13,11 +13,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -77,12 +80,33 @@ class SessionTerminationServiceTest {
     }
 
     @Test
-    void terminateTenant_andReactivate_delegateToForceLogout() {
-        service.terminateTenant("acme");
-        verify(forceLogout).kickOutTenant("acme");
+    void terminateTenant_kicksTokensAndEndsEveryKeycloakSessionOfTheRealm() {
+        when(kcProvider.getIfAvailable()).thenReturn(kc);
 
-        service.reactivateTenant("acme");
-        verify(forceLogout).clearTenant("acme");
+        service.terminateTenant("acme");
+
+        verify(forceLogout).kickOutTenant("acme");
+        verify(kc).logoutAllUsers("acme");
+    }
+
+    @Test
+    void terminateTenant_keycloakFails_theKickStandsAndTheSuspendGoesOn() {
+        when(kcProvider.getIfAvailable()).thenReturn(kc);
+        doThrow(new IllegalStateException("KC down")).when(kc).logoutAllUsers("acme");
+
+        assertThatCode(() -> service.terminateTenant("acme")).doesNotThrowAnyException();
+
+        verify(forceLogout).kickOutTenant("acme");
+    }
+
+    @Test
+    void terminateTenant_nonOidc_justKicks() {
+        when(kcProvider.getIfAvailable()).thenReturn(null);
+
+        service.terminateTenant("acme");
+
+        verify(forceLogout).kickOutTenant("acme");
+        verifyNoInteractions(kc);
     }
 
     @Test
@@ -102,14 +126,15 @@ class SessionTerminationServiceTest {
     }
 
     @Test
-    void applyEnabled_enable_clearsKickAndReEnablesKcUser() {
+    void applyEnabled_enable_reEnablesKcUserAndLeavesTheKickAlone() {
         when(kcProvider.getIfAvailable()).thenReturn(kc);
         when(jdbc.queryForMap(anyString(), eq("u1")))
                 .thenReturn(Map.of("tenant_id", "acme", "keycloak_id", "kc-uuid-1"));
 
         service.applyEnabled("u1", true);
 
-        verify(forceLogout).clear("u1");
+        // Touching the kick would revive the sessions the disable ended.
+        verifyNoInteractions(forceLogout);
         verify(kc).setEnabled("acme", "kc-uuid-1", true);
         verify(kc, never()).logoutUser(anyString(), anyString());   // no session-end on enable
     }

@@ -32,7 +32,7 @@ access-matrix/
 | **Support sessions** | Short-lived JWT impersonation for platform-ops triage, with RFC 8693 `act` claim + `[support]` audit prefix |
 | **User onboarding** | Invite-by-email (set your own password) or direct create (admin sets a temporary one) |
 | **Password ↔ SSO migration** | Change one line of yml + restart → automatic migration in either direction. Idempotent, rollback-able, business ULIDs / roles / audit preserved |
-| **Break-glass credential** | Super-admin-only emergency password kept independently of the IdP; self-service rotation; survives Keycloak outages via a 5-click hot-zone + `/auth/login` |
+| **Break-glass credential** | Emergency password for the tenant super admin and the platform admin, kept independently of the IdP; self-service rotation; survives Keycloak outages via a 5-click hot-zone + `/auth/login` |
 | **Force-logout** | `ForceLogoutService` + Redis blocklist; permission changes take effect immediately |
 | **Audit** | `@OpLog` annotation → `core_oplog` table written async |
 | **i18n** | Mail templates in 5 languages (ja_JP / en / zh_CN / zh_TW / ko_KR); UI in step |
@@ -110,7 +110,7 @@ See [docs/system-realm.md](docs/system-realm.md) for the full design — audit p
 | [data-scope demo](docs/data-scope-demo.md) | The five data-scope modes demonstrated with five seeded users |
 | [Keycloak setup](infra/keycloak/README.md) | Local Keycloak launcher + realm config |
 | [**`system` realm**](docs/system-realm.md) | The hidden platform-ops realm; tenant lifecycle + support sessions |
-| [**Break-glass**](docs/break-glass.md) | Super-admin emergency credential model |
+| [**Break-glass**](docs/break-glass.md) | Administrators' emergency credential model |
 | [**Auth migration (password ↔ SSO)**](docs/migration.md) | Bidirectional, zero-data-loss migration runbook |
 
 Module-level (for developers):

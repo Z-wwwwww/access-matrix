@@ -260,6 +260,20 @@ public class KeycloakUserService {
     }
 
     /**
+     * {@link #logoutUser} for every user of the realm: refresh tokens issued so far
+     * stop renewing, also after a disabled realm is enabled again.
+     */
+    public void logoutAllUsers(String realm) {
+        try (Keycloak kc = newAdminClient()) {
+            kc.realm(realm).logoutAll();
+            log.info("[kc] logged out all sessions in realm {}", realm);
+        } catch (WebApplicationException e) {
+            throw new KeycloakOperationException("Keycloak logout-all failed: realm=%s %s"
+                    .formatted(realm, responseDetail(e.getResponse())), e);
+        }
+    }
+
+    /**
      * Returns {@code true} iff a user with this exact username exists in the
      * realm (case-sensitive). Used by bootstrap seeders to ensure a default
      * admin exists without double-creating on every restart.
