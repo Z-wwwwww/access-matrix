@@ -5,6 +5,7 @@ import com.platform.core.common.audit.OpLog;
 import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.error.BusinessException;
 import com.platform.core.common.error.ErrorCode;
+import com.platform.core.common.result.JsonResult;
 import jakarta.servlet.http.HttpServletRequest;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -17,9 +18,11 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.servlet.HandlerMapping;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -86,7 +89,7 @@ public class OpLogAspect {
         } finally {
             try {
                 int costMs = (int) (System.currentTimeMillis() - start);
-                OpLogRecord record = buildRecord(pjp, annotation, costMs, thrown);
+                OpLogRecord record = buildRecord(pjp, annotation, costMs, result, thrown);
                 OpLogSink sink = sinkProvider.getIfAvailable();
                 if (sink != null) {
                     sink.record(record);
@@ -99,7 +102,8 @@ public class OpLogAspect {
         }
     }
 
-    private OpLogRecord buildRecord(ProceedingJoinPoint pjp, OpLog ann, int costMs, Throwable thrown) {
+    private OpLogRecord buildRecord(ProceedingJoinPoint pjp, OpLog ann, int costMs,
+                                    Object result, Throwable thrown) {
         HttpServletRequest req = currentRequest();
         String userId   = RequestContext.userId();
         // Username is in the JWT (preferred_username); RequestContext only populates it in jwt mode.
@@ -142,7 +146,7 @@ public class OpLogAspect {
                 ann.module(),
                 ann.action(),
                 ann.targetType().isBlank() ? null : ann.targetType(),
-                null,  // targetId — caller could embed in args; we leave null for now
+                targetId(ann, req, result),
                 uri,
                 method,
                 ip,
@@ -153,6 +157,24 @@ public class OpLogAspect {
                 errorCode,
                 costMs
         );
+    }
+
+    /**
+     * The row the action was about: the path variable ({@code /admin/user/{id}/roles}),
+     * or for a create — which has none — the id it returned. Null when the endpoint
+     * names its target only in the body.
+     */
+    private static String targetId(OpLog ann, HttpServletRequest req, Object result) {
+        Object vars = req == null ? null : req.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
+        if (vars instanceof Map<?, ?> m && !m.isEmpty()) {
+            Object id = m.size() == 1 ? m.values().iterator().next() : m.get("id");
+            return id == null ? null : id.toString();
+        }
+        if (ann.action().endsWith(".create") && result instanceof JsonResult<?> r
+                && r.data() instanceof String id) {
+            return id;
+        }
+        return null;
     }
 
     /** Package-private so a test can drive the real serialise + mask path. */

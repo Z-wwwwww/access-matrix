@@ -3,15 +3,21 @@ package com.platform.core.infrastructure.audit;
 import com.platform.core.common.audit.OpLog;
 import com.platform.core.common.error.BusinessException;
 import com.platform.core.common.error.ErrorCode;
+import com.platform.core.common.result.JsonResult;
 import com.platform.core.infrastructure.security.ClientIpResolver;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.servlet.HandlerMapping;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -91,6 +97,33 @@ class OpLogAspectErrorClassificationTest {
                 .isInstanceOf(NullPointerException.class);
 
         assertThat(captured.get(0).errorCode()).isEqualTo(ErrorCode.INTERNAL_ERROR.code());
+    }
+
+    private String recordedTarget(Map<String, String> pathVariables, Object result) throws Throwable {
+        MockHttpServletRequest req = new MockHttpServletRequest();
+        req.setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, pathVariables);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));
+        try {
+            ProceedingJoinPoint pjp = mock(ProceedingJoinPoint.class);
+            when(pjp.getArgs()).thenReturn(new Object[]{"arg"});
+            when(pjp.proceed()).thenReturn(result);
+            captured.clear();
+            aspect().around(pjp, annotation());
+            return captured.get(0).targetId();
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @Test
+    void theRowActedOnIsRecorded() throws Throwable {
+        // The audit query filters by target_id; it was always null, so that filter never matched.
+        assertThat(recordedTarget(Map.of("id", "R1"), JsonResult.ok())).isEqualTo("R1");
+        assertThat(recordedTarget(Map.of("userId", "U1"), JsonResult.ok())).isEqualTo("U1");
+        assertThat(recordedTarget(Map.of("id", "R1", "other", "x"), JsonResult.ok())).isEqualTo("R1");
+        assertThat(recordedTarget(Map.of(), JsonResult.ok("NEW-ID")))
+                .as("a create has no path variable; its result is the new id").isEqualTo("NEW-ID");
+        assertThat(recordedTarget(Map.of(), JsonResult.ok())).isNull();
     }
 
     private static ObjectProvider<OpLogSink> sinkProvider(OpLogSink sink) {
