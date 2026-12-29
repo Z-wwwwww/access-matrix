@@ -1,6 +1,7 @@
 package com.platform.system.rbac.service;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.platform.core.infrastructure.cache.CacheInvalidators;
 import com.platform.system.rbac.entity.RoleEntity;
 import com.platform.system.rbac.mapper.RoleMapper;
 import org.junit.jupiter.api.Test;
@@ -29,7 +30,7 @@ class BuiltInRoleLookupTest {
     @Mock RoleMapper roleMapper;
 
     private BuiltInRoleLookup lookup() {
-        return new BuiltInRoleLookup(roleMapper);
+        return new BuiltInRoleLookup(roleMapper, CacheInvalidators.local());
     }
 
     private RoleEntity role(String id) {

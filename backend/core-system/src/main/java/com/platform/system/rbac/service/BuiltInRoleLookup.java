@@ -3,11 +3,13 @@ package com.platform.system.rbac.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
+import com.platform.core.infrastructure.cache.CacheInvalidator;
 import com.platform.system.rbac.entity.RoleEntity;
 import com.platform.system.rbac.mapper.RoleMapper;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -69,15 +71,20 @@ public class BuiltInRoleLookup {
     /** Name of the auto-seeded super-admin role across all tenants. Locked by is_built_in=1. */
     public static final String SUPER_ADMIN_NAME = "Super Administrator";
 
+    private static final String CACHE = "superAdminRole";
+
     private final RoleMapper roleMapper;
+    private final CacheInvalidator invalidator;
     private final LoadingCache<String, Optional<String>> superAdminCache;
 
-    public BuiltInRoleLookup(RoleMapper roleMapper) {
+    public BuiltInRoleLookup(RoleMapper roleMapper, CacheInvalidator invalidator) {
         this.roleMapper = roleMapper;
+        this.invalidator = invalidator;
         this.superAdminCache = Caffeine.newBuilder()
                 .maximumSize(500)
                 .expireAfterWrite(Duration.ofMinutes(10))
                 .build(this::loadSuperAdminRoleId);
+        invalidator.register(CACHE, superAdminCache);
     }
 
     /**
@@ -90,13 +97,13 @@ public class BuiltInRoleLookup {
     }
 
     /**
-     * Drop the cached super-admin id for one tenant. Call after a role
+     * Drop the cached super-admin id for one tenant, on every instance. Call after a role
      * rename / RBAC reseed / hard delete if the change might land while
      * the JVM is up. Most paths don't need to call this — TTL handles it.
      */
     public void invalidate(String tenantId) {
         if (tenantId == null) return;
-        superAdminCache.invalidate(tenantId);
+        invalidator.evict(List.of(tenantId), CACHE);
     }
 
     /** Drop all entries. Test fixtures use this between cases. */

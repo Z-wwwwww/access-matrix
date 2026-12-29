@@ -39,7 +39,7 @@ class DictQueryServiceCacheBoundTest {
     @BeforeEach
     void setUp() {
         service = new DictQueryService(itemMapper,
-                new DictJsonCodec(tools.jackson.databind.json.JsonMapper.builder().build()));
+                new DictJsonCodec(tools.jackson.databind.json.JsonMapper.builder().build()), com.platform.core.infrastructure.cache.CacheInvalidators.local());
         lenient().when(itemMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
     }
 

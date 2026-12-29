@@ -48,7 +48,7 @@ class DictQueryServiceSelectableTest {
     @BeforeEach
     void setUp() {
         service = new DictQueryService(itemMapper,
-                new DictJsonCodec(tools.jackson.databind.json.JsonMapper.builder().build()));
+                new DictJsonCodec(tools.jackson.databind.json.JsonMapper.builder().build()), com.platform.core.infrastructure.cache.CacheInvalidators.local());
         // lenient: the built-in branch never touches the DB (asserted there).
         org.mockito.Mockito.lenient().when(itemMapper.selectList(any(Wrapper.class))).thenReturn(List.of(
                 item("1", 1),    // live

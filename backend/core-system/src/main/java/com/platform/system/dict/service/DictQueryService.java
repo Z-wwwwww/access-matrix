@@ -3,6 +3,7 @@ package com.platform.system.dict.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.platform.core.infrastructure.cache.CacheInvalidator;
 import com.platform.core.common.dict.DictRegistry;
 import com.platform.system.dict.dto.DictReadDto;
 import com.platform.system.dict.entity.DictItemEntity;
@@ -35,9 +36,11 @@ public class DictQueryService {
      * because the key is caller-supplied (see {@link #cache}).
      */
     static final int MAX_CACHED_CODES = 512;
+    private static final String CACHE = "dict";
 
     private final DictItemMapper itemMapper;
     private final DictJsonCodec codec;
+    private final CacheInvalidator invalidator;
 
     /**
      * Code → resolved options.
@@ -61,9 +64,11 @@ public class DictQueryService {
             .expireAfterWrite(Duration.ofMinutes(30))
             .build();
 
-    public DictQueryService(DictItemMapper itemMapper, DictJsonCodec codec) {
+    public DictQueryService(DictItemMapper itemMapper, DictJsonCodec codec, CacheInvalidator invalidator) {
         this.itemMapper = itemMapper;
         this.codec = codec;
+        this.invalidator = invalidator;
+        invalidator.register(CACHE, cache);
     }
 
     public DictReadDto.View read(String code) {
@@ -113,7 +118,7 @@ public class DictQueryService {
     }
 
     void evict(String code) {
-        cache.invalidate(code);
+        invalidator.evict(List.of(code), CACHE);
     }
 
     /** Entries currently cached. Package-private — test observability only. */
