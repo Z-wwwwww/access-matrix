@@ -31,7 +31,9 @@ defaults:
 jobs:
   e2e:
     name: playwright (oidc stack)
-    runs-on: ubuntu-latest
+    # Pinned: the locked Playwright (1.60.0) cannot install chromium on Ubuntu 26.04,
+    # which ubuntu-latest now is. Back to ubuntu-latest once the locked version can.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     services:
