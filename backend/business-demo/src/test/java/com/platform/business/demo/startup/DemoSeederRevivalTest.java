@@ -5,9 +5,11 @@ import com.platform.business.demo.task.mapper.TaskMapper;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
 import com.platform.system.rbac.mapper.UserRoleMapper;
+import com.platform.core.infrastructure.numbering.NumberingService;
 import com.platform.core.infrastructure.security.keycloak.KeycloakUserService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -19,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -59,13 +62,14 @@ class DemoSeederRevivalTest {
     @Mock UserRoleMapper userRoleMapper;
     @Mock TaskMapper taskMapper;
     @Mock PasswordEncoder encoder;
+    @Mock NumberingService numberingService;
 
     @SuppressWarnings("unchecked")
     private DemoSeeder seeder() {
         ObjectProvider<KeycloakUserService> kc = (ObjectProvider<KeycloakUserService>) mock(ObjectProvider.class);
         when(kc.getIfAvailable()).thenReturn(null);
         when(encoder.encode(anyString())).thenReturn("$2a$hash");
-        return new DemoSeeder(userMapper, userRoleMapper, taskMapper, encoder, kc);
+        return new DemoSeeder(userMapper, userRoleMapper, taskMapper, encoder, numberingService, kc);
     }
 
     /** Nothing exists yet → the seeder plants every row it owns. */
@@ -135,5 +139,28 @@ class DemoSeederRevivalTest {
         // fourteen inserted. Before the fix the run stopped at the deleted one.
         verify(taskMapper).reviveById(eq(TASK_ID), any());
         verify(taskMapper, times(14)).insert(any(TaskEntity.class));
+    }
+
+    /** U00000011..15 are written past the counter, so it must be moved beyond them first. */
+    @Test
+    void theFixedUserNosAreReservedBeforeTheUsersAreInserted() {
+        when(userMapper.findMarkById(anyString())).thenReturn(null);
+
+        seeder().seed();
+
+        InOrder order = inOrder(numberingService, userMapper);
+        order.verify(numberingService).reserveUpTo("USER", "demo", 15L);
+        order.verify(userMapper, times(5)).insert(any(UserEntity.class));
+    }
+
+    /** A database seeded earlier may still have its counter behind: every boot repairs it. */
+    @Test
+    void anAlreadySeededDatabaseStillGetsItsUserNosReserved() {
+        when(userMapper.findMarkById(anyString())).thenReturn(1);
+        when(taskMapper.findMarkById(anyString())).thenReturn(1);
+
+        seeder().seed();
+
+        verify(numberingService).reserveUpTo("USER", "demo", 15L);
     }
 }

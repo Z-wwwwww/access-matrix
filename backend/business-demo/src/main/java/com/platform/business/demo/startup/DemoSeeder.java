@@ -6,6 +6,7 @@ import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.dict.CommonStatus;
 import com.platform.business.demo.task.entity.TaskEntity;
 import com.platform.business.demo.task.mapper.TaskMapper;
+import com.platform.core.infrastructure.numbering.NumberingService;
 import com.platform.core.infrastructure.security.keycloak.KeycloakUserService;
 import com.platform.core.infrastructure.security.rbac.DataScopeContext;
 import com.platform.system.auth.entity.UserEntity;
@@ -102,6 +103,7 @@ public class DemoSeeder {
     private final UserRoleMapper userRoleMapper;
     private final TaskMapper taskMapper;
     private final PasswordEncoder encoder;
+    private final NumberingService numberingService;
     /**
      * Optional: only present when {@code app.security.mode=oidc} (the
      * {@link KeycloakUserService} bean is {@code @ConditionalOnProperty} on
@@ -114,11 +116,13 @@ public class DemoSeeder {
 
     public DemoSeeder(UserMapper userMapper, UserRoleMapper userRoleMapper,
                       TaskMapper taskMapper, PasswordEncoder encoder,
+                      NumberingService numberingService,
                       ObjectProvider<KeycloakUserService> keycloakUserServiceProvider) {
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
         this.taskMapper = taskMapper;
         this.encoder = encoder;
+        this.numberingService = numberingService;
         this.keycloakUserServiceProvider = keycloakUserServiceProvider;
     }
 
@@ -130,6 +134,8 @@ public class DemoSeeder {
         // hardcoded "demo" fallback (see MybatisPlusConfig / SystemAdminSeeder).
         RequestContext.set(DEMO_TENANT, "system", "system", Locale.JAPAN, "demo-seeder");
         try {
+            reserveDemoUserNos();
+
             for (DemoUser du : DEMO_USERS) {
                 ensureUser(du.id(), du.username(), du.displayName(), du.email(), du.userNo(), du.deptId());
                 ensureUserRole(du.id(), du.roleId());
@@ -155,6 +161,18 @@ public class DemoSeeder {
             DataScopeContext.clear();
             RequestContext.clear();
         }
+    }
+
+    /**
+     * The fixed user_no values in DEMO_USERS bypass the counter, and V59 (which
+     * syncs it) runs before this seeder. Done on every boot, before the inserts, so
+     * a counter that is behind is repaired even when the rest of the seed fails.
+     */
+    private void reserveDemoUserNos() {
+        long highest = DEMO_USERS.stream()
+                .mapToLong(du -> Long.parseLong(du.userNo().substring(1)))
+                .max().orElseThrow();
+        numberingService.reserveUpTo("USER", DEMO_TENANT, highest);
     }
 
     private void ensureUser(String userId, String username, String displayName,

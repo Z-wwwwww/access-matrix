@@ -4,12 +4,14 @@ import com.platform.core.common.error.BusinessException;
 import com.platform.core.common.error.ErrorCode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -82,6 +84,25 @@ class NumberingServiceTest {
         assertThatThrownBy(() -> svc.next("USER", null))
                 .hasMessageContaining("non-null tenantId")
                 .hasMessageContaining("RequestContext");
+    }
+
+    @Test
+    @DisplayName("reserveUpTo() only lifts a counter that is behind — never lowers one")
+    void reserveUpToNeverMovesTheCounterBackwards() {
+        svc.reserveUpTo("USER", "demo", 15);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), eq(15L), eq("demo"), eq("USER"), eq(15L));
+        assertThat(sql.getValue()).containsPattern(
+                "SET seq_id = \\?\\s+WHERE tenant_id = \\? AND code_kbn = \\? AND seq_id < \\?$");
+    }
+
+    @Test
+    @DisplayName("reserveUpTo() rejects null tenantId")
+    void reserveUpToRejectsNull() {
+        assertThatThrownBy(() -> svc.reserveUpTo("USER", null, 15))
+                .isInstanceOf(BusinessException.class);
+        verifyNoDbAccess();
     }
 
     private void verifyNoDbAccess() {

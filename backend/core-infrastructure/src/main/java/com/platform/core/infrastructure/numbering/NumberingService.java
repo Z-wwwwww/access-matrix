@@ -108,6 +108,18 @@ public class NumberingService {
     }
 
     /**
+     * Reserve every number up to {@code seq} for rows written with a fixed number:
+     * the next allocation comes after it. A counter already further on stays put.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void reserveUpTo(String codeKbn, String tenantId, long seq) {
+        jdbc.update(
+                "UPDATE core_numbering_management SET seq_id = ? " +
+                " WHERE tenant_id = ? AND code_kbn = ? AND seq_id < ?",
+                seq, requireTenant(tenantId), codeKbn, seq);
+    }
+
+    /**
      * Clone every numbering definition from the template ({@code __template__},
      * see {@link #TEMPLATE_TENANT}) into {@code newTenantId}, resetting each
      * counter to {@code min_value -
