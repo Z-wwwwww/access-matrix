@@ -26,7 +26,7 @@
 | role | src/services/role.js | ロール CRUD + 権限/メニュー/部署バインディング | AI | 2026-05-21 |
 | permission | src/services/permission.js | 権限 CRUD + モジュール別取得 | AI | 2026-05-21 |
 | menu | src/services/menu.js | メニュー CRUD + tree 取得 + `/menu/me`（自分のメニューツリー） | AI | 2026-05-21 |
-| dept | src/services/dept.js | 部署 CRUD + tree 取得 | AI | 2026-05-21 |
+| dept | src/services/dept.js | 部署 CRUD + tree 取得（`/dept/tree` = 有効のみ、`/admin/dept/tree` = 停用中も含む・部署管理画面専用） | AI | 2026-05-21 |
 | scope | src/services/scope.js | データ範囲（`/scope/me`、`?permission=` で権限ごとの decision） | AI | 2026-05-21 |
 | oplog | src/services/oplog.js | 操作ログ 一覧・詳細 | AI | 2026-05-21 |
 | notification | src/services/notification.js | 站内通知：未読数 / 一覧 / 既読 / 全既読 + SSE ticket（即時赤ドット。stream は EventSource で `useNotificationStream` が接続） | AI | 2026-06-02 |

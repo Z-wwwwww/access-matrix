@@ -83,7 +83,7 @@ public interface DeptMapper extends BaseMapper<DeptEntity> {
                           @Param("levelDelta") int levelDelta,
                           @Param("tenantId") String tenantId);
 
-    /** Full tree for a tenant — used by tree-render endpoints and Caffeine-cached. */
+    /** Every enabled department of a tenant — used by tree-render endpoints and Caffeine-cached. */
     @Select("""
             SELECT *
               FROM core_rbac_dept
@@ -93,4 +93,14 @@ public interface DeptMapper extends BaseMapper<DeptEntity> {
              ORDER BY level, sort_order, code
             """)
     List<DeptEntity> findAllForTenant(@Param("tenantId") String tenantId);
+
+    /** Like {@link #findAllForTenant}, disabled departments included — for the department admin page. */
+    @Select("""
+            SELECT *
+              FROM core_rbac_dept
+             WHERE mark = 1
+               AND tenant_id = #{tenantId}
+             ORDER BY level, sort_order, code
+            """)
+    List<DeptEntity> findAllForTenantAnyStatus(@Param("tenantId") String tenantId);
 }

@@ -1,5 +1,6 @@
 package com.platform.system.rbac.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.platform.core.infrastructure.persistence.BaseEntity;
@@ -11,7 +12,8 @@ import lombok.Setter;
 @TableName("core_rbac_dept")
 public class DeptEntity extends BaseEntity {
 
-    @TableField("parent_id")
+    /** NULL = top level. ALWAYS: {@code updateById} must be able to write that NULL. */
+    @TableField(value = "parent_id", updateStrategy = FieldStrategy.ALWAYS)
     private String parentId;
 
     @TableField("code")
@@ -35,8 +37,9 @@ public class DeptEntity extends BaseEntity {
      * {@code DataScopeQueryService} and the permission stack never read it,
      * so flipping this value cannot grant or revoke any access.
      * Existence is validated by {@code DeptAdminService} at write time.
+     * NULL = no leader, hence ALWAYS.
      */
-    @TableField("leader_user_id")
+    @TableField(value = "leader_user_id", updateStrategy = FieldStrategy.ALWAYS)
     private String leaderUserId;
 
     /** 1=enabled 0=disabled */

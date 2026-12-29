@@ -1,6 +1,7 @@
 package com.platform.system.dict.entity;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -45,19 +46,20 @@ public class DictEntity {
     private OffsetDateTime updateTime;
 
     // ── business fields ──────────────────────────────────────────────
+    // ALWAYS = optional: updateById must be able to write NULL when the user empties it.
 
     /** Stable lookup key, e.g. {@code "gender"}. Unique among active rows. */
     @TableField("dict_code")
     private String dictCode;
 
     /** Locale → display name of the dict type, raw JSON in the {@code name_i18n} jsonb column. */
-    @TableField("name_i18n")
+    @TableField(value = "name_i18n", updateStrategy = FieldStrategy.ALWAYS)
     private String nameI18n;
 
     /** 1 = system/protected (cannot be deleted, items cannot be removed); 0 = ordinary. */
     @TableField("builtin")
     private Integer builtin;
 
-    @TableField("remark")
+    @TableField(value = "remark", updateStrategy = FieldStrategy.ALWAYS)
     private String remark;
 }

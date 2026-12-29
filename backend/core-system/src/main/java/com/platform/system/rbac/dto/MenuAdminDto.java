@@ -2,6 +2,7 @@ package com.platform.system.rbac.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.util.Map;
@@ -31,6 +32,9 @@ public final class MenuAdminDto {
 
     public record UpdateRequest(
             String parentId,
+            // Not @NotBlank: null = unchanged.
+            @Pattern(regexp = ".*\\S.*", flags = Pattern.Flag.DOTALL,
+                    message = "{jakarta.validation.constraints.NotBlank.message}")
             @Size(max = 128) String title,
             Map<String, String> titleI18n,
             Integer menuType,

@@ -31,6 +31,7 @@ public final class DictAdminDto {
             Map<String, String> nameI18n,
             @Size(max = 255) String remark) {}
 
+    /** {@code null} = unchanged; {@code ""} / an empty map clears the field. */
     public record TypeUpdateRequest(
             Map<String, String> nameI18n,
             @Size(max = 255) String remark) {}
@@ -53,7 +54,10 @@ public final class DictAdminDto {
             @Size(max = 64) String cssClass,
             Integer status) {}
 
-    /** {@code itemValue} is intentionally absent — values are frozen once created. */
+    /**
+     * {@code itemValue} is intentionally absent — values are frozen once created.
+     * {@code null} = unchanged; {@code ""} / an empty map clears the field.
+     */
     public record ItemUpdateRequest(
             Map<String, String> labelI18n,
             Integer sortNo,

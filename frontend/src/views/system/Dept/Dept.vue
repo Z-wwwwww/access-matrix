@@ -8,13 +8,13 @@ import Badge from '@/components/ui/Badge.vue'
 import Drawer from '@/components/ui/Drawer.vue'
 import { DataTable } from '@/components/shared/DataTable'
 import UserPicker from '@/components/shared/UserPicker.vue'
-import DeptPicker from '@/components/shared/DeptPicker.vue'
+import TreePicker from '@/components/shared/TreePicker.vue'
 import { toast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { useDict } from '@/composables/useDict'
 import { Plus, Pencil, Trash2, ChevronRight, ChevronDown, Info } from 'lucide-vue-next'
 import {
-  getDeptTreeApi, addDeptApi, updateDeptApi, deleteDeptApi
+  getDeptAdminTreeApi, addDeptApi, updateDeptApi, deleteDeptApi
 } from '@/services/dept'
 import { getUserListApi } from '@/services/user'
 
@@ -56,6 +56,31 @@ const parentExcludeIds = computed(() => {
   collect(tree.value)
   return ids
 })
+
+// 親部署の候補。停用中の部署も出す：隠すと、停用中の親を持つ部署の親欄が空に見えてしまう。
+const parentOptions = computed(() => toOptions(tree.value))
+
+// ただし新しい親としては選べない（子が他のピッカーで最上位に浮いてしまうため）。現在の親だけは選び直せる。
+const currentParentId = ref(null)
+const unselectableParentIds = computed(() => {
+  const ids = []
+  function walk(nodes) {
+    for (const n of nodes || []) {
+      if (n.status === 0 && n.id !== currentParentId.value) ids.push(n.id)
+      walk(n.children)
+    }
+  }
+  walk(tree.value)
+  return ids
+})
+
+function toOptions(nodes) {
+  return (nodes || []).map((n) => ({
+    id: n.id,
+    label: `${n.name} (${n.code})` + (n.status === 0 ? ` [${commonStatus.label(n.status)}]` : ''),
+    children: toOptions(n.children)
+  }))
+}
 
 // User pool — kept solely for the table column's id→label resolution.
 // The drawer dropdown is now <UserPicker/>, which fetches its own options;
@@ -117,7 +142,7 @@ const columns = computed(() => [
 async function fetchData() {
   loading.value = true
   try {
-    const res = await getDeptTreeApi()
+    const res = await getDeptAdminTreeApi()
     if (res.data.code === 0) {
       tree.value = res.data.data || []
       // Default expand all level-1 nodes (the roots)
@@ -133,6 +158,7 @@ function toggle(id) {
 
 function openCreate(parent = null) {
   isEdit.value = false
+  currentParentId.value = null
   Object.assign(editForm, {
     id: null,
     parentId: parent?.id || null,
@@ -147,6 +173,7 @@ function openCreate(parent = null) {
 
 function openEdit(row) {
   isEdit.value = true
+  currentParentId.value = row.parentId || null
   Object.assign(editForm, {
     id: row.id,
     parentId: row.parentId || null,
@@ -162,11 +189,12 @@ function openEdit(row) {
 async function save() {
   try {
     if (isEdit.value) {
+      // PUT は null = 変更なし、'' = クリア（親なし = 最上位へ移動）。
       const body = {
-        parentId: editForm.parentId || null,
+        parentId: editForm.parentId || '',
         name: editForm.name,
         sortOrder: editForm.sortOrder,
-        leaderUserId: editForm.leaderUserId || null,
+        leaderUserId: editForm.leaderUserId || '',
         status: editForm.status
       }
       const r = await updateDeptApi(editForm.id, body)
@@ -273,7 +301,7 @@ onMounted(() => {
               <ChevronRight v-else class="size-4" />
             </button>
             <span v-else class="inline-block size-4"></span>
-            <span class="font-medium">{{ row.name }}</span>
+            <span class="font-medium" :class="{ 'text-muted-foreground': row.status === 0 }">{{ row.name }}</span>
           </div>
         </template>
         <template #cell-code="{ row }">
@@ -289,7 +317,7 @@ onMounted(() => {
         </template>
         <template #cell-actions="{ row }">
           <div class="inline-flex gap-1">
-            <button v-permission="'dept:create'"
+            <button v-if="row.status !== 0" v-permission="'dept:create'"
                     class="h-7 px-2 rounded hover:bg-muted text-xs" @click="openCreate(row)" :title="t('dept.tooltip.addChild')">
               <Plus class="size-3.5" />
             </button>
@@ -310,7 +338,7 @@ onMounted(() => {
       <div class="space-y-3">
         <div>
           <label class="text-xs text-muted-foreground block mb-1">{{ t('dept.edit.label.parentId') }}</label>
-          <DeptPicker v-model="editForm.parentId" :exclude="parentExcludeIds" :placeholder="t('dept.edit.placeholder.parentId')" />
+          <TreePicker v-model="editForm.parentId" :tree="parentOptions" :exclude-ids="parentExcludeIds" :disabled-ids="unselectableParentIds" :placeholder="t('dept.edit.placeholder.parentId')" />
           <p class="text-xs text-muted-foreground mt-1">{{ t('dept.edit.hint.rootParent') }}</p>
         </div>
         <div>

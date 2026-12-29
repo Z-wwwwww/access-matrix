@@ -166,11 +166,12 @@ async function save() {
       content: editForm.content,
       status: editForm.status,
       priority: editForm.priority,
-      assigneeUserId: editForm.assigneeUserId || null,
+      assigneeUserId: editForm.assigneeUserId,
       dueDate: editForm.dueDate || null
     }
+    // 更新は null = 変更なし、'' = クリア。日付には '' が無いので clearDueDate で明示する。
     const r = isEdit.value
-      ? await updateDemoTaskApi(editForm.id, body)
+      ? await updateDemoTaskApi(editForm.id, { ...body, clearDueDate: !editForm.dueDate })
       : await addDemoTaskApi(body)
     if (r.data.code !== 0) { toast.error(r.data.msg || t('task.message.saveFailed')); return }
     toast.success(t('task.message.saveSuccess'))
@@ -314,7 +315,7 @@ watch(() => notificationStore.pendingNav, () => { if (drawerNavActive) consumeDr
         </div>
         <div>
           <label class="text-xs text-muted-foreground block mb-1">{{ t('task.column.deptId') }} <span class="text-destructive">*</span></label>
-          <Select v-model="editForm.deptId" :options="deptOptions" :placeholder="t('task.edit.placeholder.deptSelect')" :searchable="true" />
+          <Select v-model="editForm.deptId" :options="deptOptions" :placeholder="t('task.edit.placeholder.deptSelect')" :searchable="true" :clearable="false" />
         </div>
         <div>
           <label class="text-xs text-muted-foreground block mb-1">{{ t('task.edit.label.content') }}</label>
@@ -323,11 +324,11 @@ watch(() => notificationStore.pendingNav, () => { if (drawerNavActive) consumeDr
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="text-xs text-muted-foreground block mb-1">{{ t('task.column.status') }}</label>
-            <Select v-model="editForm.status" :options="taskStatus.options.value" />
+            <Select v-model="editForm.status" :options="taskStatus.options.value" :clearable="false" />
           </div>
           <div>
             <label class="text-xs text-muted-foreground block mb-1">{{ t('task.column.priority') }}</label>
-            <Select v-model="editForm.priority" :options="taskPriority.options.value" />
+            <Select v-model="editForm.priority" :options="taskPriority.options.value" :clearable="false" />
           </div>
         </div>
         <div>

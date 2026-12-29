@@ -335,7 +335,7 @@ onMounted(() => {
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="text-xs text-muted-foreground block mb-1">{{ t('menu.edit.label.type') }}</label>
-            <Select v-model="editForm.menuType" :options="menuType.options.value" />
+            <Select v-model="editForm.menuType" :options="menuType.options.value" :clearable="false" />
           </div>
           <div>
             <label class="text-xs text-muted-foreground block mb-1">{{ t('menu.edit.label.sortOrder') }}</label>

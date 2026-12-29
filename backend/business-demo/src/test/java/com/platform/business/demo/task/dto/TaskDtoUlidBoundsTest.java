@@ -78,7 +78,7 @@ class TaskDtoUlidBoundsTest {
     @Test
     void update_rejectsBothOverlongReferences() {
         var violations = validator.validate(new TaskDto.UpdateRequest(
-                "D".repeat(30), "title", null, 1, 1, "A".repeat(30), null));
+                "D".repeat(30), "title", null, 1, 1, "A".repeat(30), null, null));
 
         assertThat(violations).extracting(v -> v.getPropertyPath().toString())
                 .containsExactlyInAnyOrder("deptId", "assigneeUserId");
@@ -87,6 +87,17 @@ class TaskDtoUlidBoundsTest {
     @Test
     void update_acceptsAnAllNullPatch() {
         assertThat(validator.validate(new TaskDto.UpdateRequest(
-                null, null, null, null, null, null, null))).isEmpty();
+                null, null, null, null, null, null, null, null))).isEmpty();
+    }
+
+    @Test
+    void update_rejectsABlankTitle() {
+        for (String blank : new String[] {"", "   "}) {
+            var violations = validator.validate(new TaskDto.UpdateRequest(
+                    null, blank, null, null, null, null, null, null));
+
+            assertThat(violations).extracting(v -> v.getPropertyPath().toString())
+                    .containsExactly("title");
+        }
     }
 }

@@ -2,6 +2,7 @@ package com.platform.business.demo.task.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
@@ -31,14 +32,23 @@ public final class TaskDto {
             @Size(max = ULID_LEN) String assigneeUserId,
             LocalDate dueDate) {}
 
+    /**
+     * {@code null} leaves a field unchanged, {@code ""} clears it (assignee, content).
+     * A {@link LocalDate} has no empty value, so clearing the due date is explicit:
+     * {@code clearDueDate = true}, which wins over {@code dueDate}.
+     */
     public record UpdateRequest(
             @Size(max = ULID_LEN) String deptId,
+            // Not @NotBlank: null = unchanged.
+            @Pattern(regexp = ".*\\S.*", flags = Pattern.Flag.DOTALL,
+                    message = "{jakarta.validation.constraints.NotBlank.message}")
             @Size(max = 256) String title,
             @Size(max = 2048) String content,
             Integer status,
             Integer priority,
             @Size(max = ULID_LEN) String assigneeUserId,
-            LocalDate dueDate) {}
+            LocalDate dueDate,
+            Boolean clearDueDate) {}
 
     /**
      * Read view returned by {@code /demo/task/list} and {@code /demo/task/{id}}.

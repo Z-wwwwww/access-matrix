@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.error.BusinessException;
 import com.platform.core.common.error.ErrorCode;
+import com.platform.system.UpdateByIdSql;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
 import com.platform.system.rbac.entity.DeptEntity;
@@ -435,5 +436,84 @@ class DeptAdminServiceDeleteTest {
         assertThat(d.getParentId()).isEqualTo("d9");
         assertThat(d.getPath()).isEqualTo("/d9/d1");
         verify(deptMapper).updateById(d);
+    }
+
+    // ─── '' clears, null leaves unchanged ───────────────────────────────────
+
+    private static com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest parentAndLeader(
+            String parentId, String leaderUserId) {
+        return new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(
+                parentId, null, null, leaderUserId, null);
+    }
+
+    @Test
+    void blankParent_movesTheDeptAndItsSubtreeToTheTopLevel() {
+        DeptEntity d = dept("d1", "/root/branch/d1");
+        d.setLevel(3);
+        d.setParentId("branch");
+        when(deptMapper.selectById("d1")).thenReturn(d);
+
+        service.update("d1", parentAndLeader("", null), false);
+
+        assertThat(d.getParentId()).isNull();
+        assertThat(d.getLevel()).isEqualTo(1);
+        assertThat(d.getPath()).isEqualTo("/d1");
+        verify(deptMapper).reRootDescendants("/root/branch/d1", "/root/branch/d1".length(),
+                "/d1", -2, "default");
+        verify(deptMapper).updateById(d);
+        assertThat(UpdateByIdSql.of(DeptMapper.class, d)).contains("parent_id=?");
+        verify(cacheService).evictAllDepts();
+    }
+
+    @Test
+    void blankParent_onATopLevelDept_isNotAMove() {
+        DeptEntity d = dept("d1", "/d1");
+        d.setLevel(1);
+        when(deptMapper.selectById("d1")).thenReturn(d);
+
+        service.update("d1", parentAndLeader("", null), false);
+
+        verify(deptMapper, never()).reRootDescendants(anyString(), anyInt(), anyString(), anyInt(), anyString());
+        assertThat(d.getPath()).isEqualTo("/d1");
+    }
+
+    @Test
+    void blankLeader_isWrittenAsNull() {
+        DeptEntity d = dept("d1", "/d1");
+        d.setLeaderUserId("u1");
+        when(deptMapper.selectById("d1")).thenReturn(d);
+
+        service.update("d1", parentAndLeader(null, ""), false);
+
+        assertThat(d.getLeaderUserId()).isNull();
+        assertThat(UpdateByIdSql.of(DeptMapper.class, d)).contains("leader_user_id=?");
+        verify(userMapper, never()).selectById(any());
+    }
+
+    @Test
+    void absentParentAndLeader_areLeftUnchanged() {
+        DeptEntity d = dept("d1", "/root/d1");
+        d.setParentId("root");
+        d.setLeaderUserId("u1");
+        when(deptMapper.selectById("d1")).thenReturn(d);
+
+        service.update("d1", parentAndLeader(null, null), false);
+
+        assertThat(d.getParentId()).isEqualTo("root");
+        assertThat(d.getLeaderUserId()).isEqualTo("u1");
+    }
+
+    @Test
+    void create_withABlankParent_storesATopLevelDeptWithNullParent() {
+        service.create(new com.platform.system.rbac.dto.DeptAdminDto.CreateRequest(
+                "", "HQ", "HQ", null, "", null));
+
+        ArgumentCaptor<DeptEntity> cap = ArgumentCaptor.forClass(DeptEntity.class);
+        verify(deptMapper).insert(cap.capture());
+        DeptEntity d = cap.getValue();
+        assertThat(d.getParentId()).isNull();
+        assertThat(d.getLeaderUserId()).isNull();
+        assertThat(d.getLevel()).isEqualTo(1);
+        assertThat(d.getPath()).isEqualTo("/" + d.getId());
     }
 }

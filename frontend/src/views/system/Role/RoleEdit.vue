@@ -422,7 +422,7 @@ async function save() {
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="text-xs text-muted-foreground block mb-1">{{ t('role.edit.label.dataScope') }}</label>
-          <Select v-model="form.dataScope" :options="dataScope.options.value" :disabled="isLocked" />
+          <Select v-model="form.dataScope" :options="dataScope.options.value" :disabled="isLocked" :clearable="false" />
           <p class="text-xs text-muted-foreground mt-1">{{ t('role.edit.dataScopeHint') }}</p>
         </div>
         <div>

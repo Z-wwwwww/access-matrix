@@ -447,6 +447,7 @@ public class ArchitectureTest {
             "DeptMapper#findSubtreeIds",
             "DeptMapper#findSubtreeIdsAnyStatus",
             "DeptMapper#findAllForTenant",
+            "DeptMapper#findAllForTenantAnyStatus",
             "DeptMapper#reRootDescendants",
             "MenuMapper#findMenusByUserId",
             "PermissionMapper#findPermissionCodesByRoleId",

@@ -62,10 +62,11 @@ public class MenuAdminService {
         // A brand-new id can't be its own ancestor, so only the existence check
         // applies here (a dangling parentId would silently promote the node to a
         // root in MenuQueryService.assembleTree).
-        if (req.parentId() != null && !req.parentId().isBlank()) {
-            require(req.parentId());
+        String parentId = blankToNull(req.parentId());
+        if (parentId != null) {
+            require(parentId);
         }
-        m.setParentId(req.parentId());
+        m.setParentId(parentId);
         m.setCode(req.code());
         m.setTitle(req.title());
         m.setTitleI18n(serializeI18n(req.titleI18n()));
@@ -95,7 +96,7 @@ public class MenuAdminService {
         MenuEntity m = require(id);
         if (req.parentId() != null) {
             assertReparentable(id, req.parentId());
-            m.setParentId(req.parentId());
+            m.setParentId(blankToNull(req.parentId()));
         }
         if (req.title() != null) m.setTitle(req.title());
         if (req.titleI18n() != null) m.setTitleI18n(serializeI18n(req.titleI18n()));
@@ -138,6 +139,11 @@ public class MenuAdminService {
                 new UpdateWrapper<RoleMenuEntity>().eq("menu_id", id).eq("mark", 1)
                         .set("mark", 0).set("update_user", "system"));
         cacheService.evictAllMenus();
+    }
+
+    /** "No parent" is NULL: the CHAR(26) column would pad an empty string to 26 blanks. */
+    private static String blankToNull(String id) {
+        return (id == null || id.isBlank()) ? null : id;
     }
 
     private MenuEntity require(String id) {

@@ -1,6 +1,7 @@
 package com.platform.system.rbac.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public final class DeptAdminDto {
@@ -30,9 +31,16 @@ public final class DeptAdminDto {
      * {@code leaderUserId} contract — same rules apply (informational,
      * non-authorising, validated server-side, populated from
      * {@code /admin/user/list}).
+     *
+     * <p>{@code null} leaves a field unchanged. {@code ""} clears it: {@code parentId}
+     * → the department (with its subtree) moves to the top level, {@code leaderUserId}
+     * → no leader.
      */
     public record UpdateRequest(
             String parentId,
+            // Not @NotBlank: null = unchanged.
+            @Pattern(regexp = ".*\\S.*", flags = Pattern.Flag.DOTALL,
+                    message = "{jakarta.validation.constraints.NotBlank.message}")
             @Size(max = 128) String name,
             Integer sortOrder,
             String leaderUserId,

@@ -119,7 +119,7 @@ class TaskServiceNotificationResolveTest {
         // The pre-existing behaviour delete was missing — pinned so the two paths
         // can't drift apart again.
         service.update(TASK_ID, new TaskDto.UpdateRequest(
-                null, null, null, TaskStatus.DONE.code(), null, null, null));
+                null, null, null, TaskStatus.DONE.code(), null, null, null, null));
 
         NotificationResolvedEvent e = capturedResolvedEvent();
         assertThat(e).isNotNull();
@@ -130,7 +130,7 @@ class TaskServiceNotificationResolveTest {
     void an_ordinary_edit_does_not_resolve_them() {
         // Still open → the assignee's to-do must stay on the bell.
         service.update(TASK_ID, new TaskDto.UpdateRequest(
-                null, "タイトル変更", null, null, null, null, null));
+                null, "タイトル変更", null, null, null, null, null, null));
 
         assertThat(capturedResolvedEvent()).isNull();
     }

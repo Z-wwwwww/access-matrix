@@ -1,6 +1,7 @@
 package com.platform.system.rbac.entity;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -48,7 +49,8 @@ public class MenuEntity {
 
     // ── business fields ──────────────────────────────────────────────
 
-    @TableField("parent_id")
+    /** NULL = top level. ALWAYS: {@code updateById} must be able to write that NULL. */
+    @TableField(value = "parent_id", updateStrategy = FieldStrategy.ALWAYS)
     private String parentId;
 
     /** Internal management code, e.g. {@code "system.user"}. */

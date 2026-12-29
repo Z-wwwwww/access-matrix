@@ -1,22 +1,36 @@
 package com.platform.system.rbac.controller.admin;
 
 import com.platform.system.rbac.dto.DeptAdminDto;
+import com.platform.system.rbac.dto.DeptNode;
 import com.platform.system.rbac.service.DeptAdminService;
+import com.platform.system.rbac.service.DeptQueryService;
 import com.platform.core.common.audit.OpLog;
+import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.result.JsonResult;
 import com.platform.core.common.security.RequiresPermission;
 import com.platform.system.security.SystemPermissions;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/admin/dept")
 public class DeptAdminController {
 
     private final DeptAdminService service;
+    private final DeptQueryService queryService;
 
-    public DeptAdminController(DeptAdminService service) {
+    public DeptAdminController(DeptAdminService service, DeptQueryService queryService) {
         this.service = service;
+        this.queryService = queryService;
+    }
+
+    /** Management view: disabled departments included. Pickers use {@code GET /dept/tree} (enabled only). */
+    @GetMapping("/tree")
+    @RequiresPermission(SystemPermissions.DEPT_READ)
+    public JsonResult<List<DeptNode>> tree() {
+        return JsonResult.ok(queryService.loadTreeAnyStatus(RequestContext.tenantIdOrDefault()));
     }
 
     @PostMapping

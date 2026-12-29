@@ -97,11 +97,12 @@ function openEditType(row) {
 function buildI18n(obj) {
   const out = {}
   for (const k of LOCALES) if (obj[k] && obj[k].trim()) out[k] = obj[k].trim()
-  return Object.keys(out).length ? out : null
+  return out
 }
+// 更新时 null = 不变,空串 / 空对象 = 清空,所以清空的字段原样提交。
 async function saveType() {
   try {
-    const body = { nameI18n: buildI18n(typeForm.nameI18n), remark: typeForm.remark || null }
+    const body = { nameI18n: buildI18n(typeForm.nameI18n), remark: typeForm.remark }
     let r
     if (typeIsEdit.value) r = await updateDictTypeApi(typeForm.id, body)
     else r = await addDictTypeApi({ dictCode: typeForm.dictCode, ...body })
@@ -151,7 +152,7 @@ async function saveItem() {
     const body = {
       labelI18n: buildI18n(itemForm.labelI18n),
       sortNo: Number(itemForm.sortNo) || 0,
-      cssClass: itemForm.cssClass || null,
+      cssClass: itemForm.cssClass,
       status: itemForm.status
     }
     let r
@@ -325,7 +326,7 @@ onMounted(loadTypes)
           </div>
           <div>
             <label class="text-xs text-muted-foreground block mb-1">{{ t('dict.label.status') }}</label>
-            <Select v-model="itemForm.status" :options="STATUS_OPTIONS" />
+            <Select v-model="itemForm.status" :options="STATUS_OPTIONS" :clearable="false" />
           </div>
         </div>
         <div>

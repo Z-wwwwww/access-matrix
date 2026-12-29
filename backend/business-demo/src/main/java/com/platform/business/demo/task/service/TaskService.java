@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 public class TaskService {
@@ -198,7 +199,7 @@ public class TaskService {
         validateDictValue("task_priority", req.priority(), "priority");
         t.setStatus(req.status());
         t.setPriority(req.priority());
-        t.setAssigneeUserId(req.assigneeUserId());
+        t.setAssigneeUserId(blankToNull(req.assigneeUserId()));
         t.setDueDate(req.dueDate());
         taskMapper.insert(t);
         notifyAssignee(t);
@@ -220,10 +221,12 @@ public class TaskService {
             validateDictValue("task_priority", req.priority(), "priority", t.getPriority());
             t.setPriority(req.priority());
         }
+        String assignee = blankToNull(req.assigneeUserId());
         boolean assigneeChanged = req.assigneeUserId() != null
-                && !req.assigneeUserId().equals(t.getAssigneeUserId());
-        if (req.assigneeUserId() != null) t.setAssigneeUserId(req.assigneeUserId());
+                && !Objects.equals(assignee, t.getAssigneeUserId());
+        if (assigneeChanged) t.setAssigneeUserId(assignee);
         if (req.dueDate() != null) t.setDueDate(req.dueDate());
+        if (Boolean.TRUE.equals(req.clearDueDate())) t.setDueDate(null);
         ConcurrentEdit.requireApplied(taskMapper.updateById(t));
         emit("demo.task.updated", t);
         if (assigneeChanged) notifyAssignee(t);
@@ -251,6 +254,11 @@ public class TaskService {
         // 指しており、get(id) は loadVisibleOr404 で NOT_FOUND を返す）。
         publisher.publishEvent(new NotificationResolvedEvent(
                 RequestContext.tenantIdOrDefault(), "demo_task", id));
+    }
+
+    /** "No value" in an id column is NULL: CHAR(26) would pad an empty string to 26 blanks. */
+    private static String blankToNull(String id) {
+        return (id == null || id.isBlank()) ? null : id;
     }
 
     private TaskDto.View toView(TaskEntity t) {

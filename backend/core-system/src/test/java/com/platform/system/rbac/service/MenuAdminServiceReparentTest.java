@@ -1,6 +1,7 @@
 package com.platform.system.rbac.service;
 
 import com.platform.core.common.error.BusinessException;
+import com.platform.system.UpdateByIdSql;
 import com.platform.system.rbac.dto.MenuAdminDto;
 import com.platform.system.rbac.entity.MenuEntity;
 import com.platform.system.rbac.mapper.MenuMapper;
@@ -8,6 +9,7 @@ import com.platform.system.rbac.mapper.RoleMenuMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -17,6 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -147,7 +150,32 @@ class MenuAdminServiceReparentTest {
         // Blank parentId is the "make it a root" payload — must stay allowed.
         assertThatCode(() -> service.update("leaf", reparent(""))).doesNotThrowAnyException();
 
-        verify(menuMapper).updateById(any(MenuEntity.class));
+        // Stored as NULL: CHAR(26) would turn '' into 26 blanks, an unknown parent to the UI.
+        MenuEntity leaf = tree.get("leaf");
+        assertThat(leaf.getParentId()).isNull();
+        assertThat(UpdateByIdSql.of(MenuMapper.class, leaf)).contains("parent_id=?");
+        verify(menuMapper).updateById(leaf);
+        verify(cacheService).evictAllMenus();
+    }
+
+    @Test
+    void update_withoutParentId_keepsTheParent() {
+        seedChain();
+
+        service.update("leaf", reparent(null));
+
+        assertThat(tree.get("leaf").getParentId()).isEqualTo("mid");
+    }
+
+    @Test
+    void create_withABlankParent_storesNull() {
+        service.create(new MenuAdminDto.CreateRequest(
+                "", "new.code", "New", null, 2, "/new", null, null,
+                0, 0, 0, 0, 0, null, null, null, 1));
+
+        ArgumentCaptor<MenuEntity> cap = ArgumentCaptor.forClass(MenuEntity.class);
+        verify(menuMapper).insert(cap.capture());
+        assertThat(cap.getValue().getParentId()).isNull();
     }
 
     @Test

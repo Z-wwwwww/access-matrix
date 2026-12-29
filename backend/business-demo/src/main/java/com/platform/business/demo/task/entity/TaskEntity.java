@@ -1,5 +1,6 @@
 package com.platform.business.demo.task.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.platform.core.infrastructure.persistence.BaseEntity;
@@ -35,9 +36,11 @@ public class TaskEntity extends BaseEntity {
     @TableField("priority")
     private Integer priority;
 
-    @TableField("assignee_user_id")
+    /** Optional. ALWAYS: {@code updateById} skips null fields, so clearing it needs this. */
+    @TableField(value = "assignee_user_id", updateStrategy = FieldStrategy.ALWAYS)
     private String assigneeUserId;
 
-    @TableField("due_date")
+    /** Optional, clearable — see {@link #assigneeUserId}. */
+    @TableField(value = "due_date", updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate dueDate;
 }

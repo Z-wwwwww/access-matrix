@@ -68,7 +68,7 @@ public class DictAdminService {
         d.setDictCode(req.dictCode());
         d.setNameI18n(codec.serialize(req.nameI18n()));
         d.setBuiltin(0);
-        d.setRemark(req.remark());
+        d.setRemark(blankToNull(req.remark()));
         dictMapper.insert(d);
         return d.getId();
     }
@@ -77,7 +77,7 @@ public class DictAdminService {
     public void updateType(String id, DictAdminDto.TypeUpdateRequest req) {
         DictEntity d = requireType(id);
         if (req.nameI18n() != null) d.setNameI18n(codec.serialize(req.nameI18n()));
-        if (req.remark() != null) d.setRemark(req.remark());
+        if (req.remark() != null) d.setRemark(blankToNull(req.remark()));
         ConcurrentEdit.requireApplied(dictMapper.updateById(d));
     }
 
@@ -124,7 +124,7 @@ public class DictAdminService {
         it.setItemValue(req.itemValue());
         it.setLabelI18n(codec.serialize(req.labelI18n()));
         it.setSortNo(req.sortNo() == null ? 0 : req.sortNo());
-        it.setCssClass(req.cssClass());
+        it.setCssClass(blankToNull(req.cssClass()));
         it.setStatus(req.status() == null ? 1 : req.status());
         itemMapper.insert(it);
         queryService.evict(dictCode);
@@ -137,7 +137,7 @@ public class DictAdminService {
         // itemValue is frozen — never updated.
         if (req.labelI18n() != null) it.setLabelI18n(codec.serialize(req.labelI18n()));
         if (req.sortNo() != null) it.setSortNo(req.sortNo());
-        if (req.cssClass() != null) it.setCssClass(req.cssClass());
+        if (req.cssClass() != null) it.setCssClass(blankToNull(req.cssClass()));
         if (req.status() != null) it.setStatus(req.status());
         ConcurrentEdit.requireApplied(itemMapper.updateById(it));
         queryService.evict(it.getDictCode());
@@ -167,6 +167,10 @@ public class DictAdminService {
     }
 
     // ── helpers ──────────────────────────────────────────────────────
+
+    private static String blankToNull(String s) {
+        return (s == null || s.isBlank()) ? null : s;
+    }
 
     private DictEntity requireType(String id) {
         DictEntity d = dictMapper.selectById(id);

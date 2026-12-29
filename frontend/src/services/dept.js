@@ -1,8 +1,13 @@
 import request from './request'
 
-/** 部署ツリー全取得（ログイン後はキャッシュされる） */
+/** 有効な部署のツリー（ピッカー・表示用。ログイン後はキャッシュされる） */
 export function getDeptTreeApi() {
   return request.get('/dept/tree')
+}
+
+/** 停用中も含む全部署のツリー（部署管理画面専用） */
+export function getDeptAdminTreeApi() {
+  return request.get('/admin/dept/tree')
 }
 
 /** 部署新規 */

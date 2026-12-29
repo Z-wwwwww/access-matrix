@@ -22,12 +22,17 @@ public class DeptQueryService {
         this.deptMapper = deptMapper;
     }
 
-    /** Whole-tenant tree assembled into a tree. Caffeine-cached. */
+    /** The tenant's enabled departments as a tree. Caffeine-cached. */
     @Cacheable(value = "deptTree", key = "#tenantId", unless = "#result.isEmpty()")
     public List<DeptNode> loadTree(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) tenantId = "default";
         List<DeptEntity> flat = deptMapper.findAllForTenant(tenantId);
         return assemble(flat);
+    }
+
+    /** All departments as a tree, disabled ones included: the admin page must show what it can re-enable. */
+    public List<DeptNode> loadTreeAnyStatus(String tenantId) {
+        return assemble(deptMapper.findAllForTenantAnyStatus(tenantId));
     }
 
     private List<DeptNode> assemble(List<DeptEntity> flat) {

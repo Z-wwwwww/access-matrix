@@ -21,6 +21,8 @@ import com.platform.system.rbac.mapper.UserRoleDeptMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Objects;
+
 @Service
 public class DeptAdminService {
 
@@ -63,7 +65,7 @@ public class DeptAdminService {
                 ? "/" + d.getId()
                 : parent.getPath() + "/" + d.getId());
         d.setSortOrder(req.sortOrder() == null ? 0 : req.sortOrder());
-        d.setLeaderUserId(normalizeLeader(req.leaderUserId()));
+        d.setLeaderUserId(blankToNull(req.leaderUserId()));
         Integer status = req.status() == null ? CommonStatus.ENABLED.code() : req.status();
         DictEnum.requireValid(CommonStatus.class, status, "status");
         d.setStatus(status);
@@ -75,8 +77,10 @@ public class DeptAdminService {
     @Transactional
     public void update(String id, DeptAdminDto.UpdateRequest req, boolean force) {
         DeptEntity d = require(id);
-        if (req.parentId() != null && !req.parentId().isBlank() && !req.parentId().equals(d.getParentId())) {
-            if (req.parentId().equals(id)) {
+        // null = leave where it is, blank = move to the top level.
+        String newParentId = blankToNull(req.parentId());
+        if (req.parentId() != null && !Objects.equals(newParentId, d.getParentId())) {
+            if (id.equals(newParentId)) {
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR, "A department cannot be its own parent");
             }
             // Disallow assigning the parent to one of the dept's own descendants — would create a cycle.
@@ -87,17 +91,19 @@ public class DeptAdminService {
             // path containing the dept's own id.
             for (String descendantId : deptMapper.findSubtreeIdsAnyStatus(
                     d.getPath(), RequestContext.tenantIdOrDefault())) {
-                if (descendantId.equals(req.parentId())) {
+                if (descendantId.equals(newParentId)) {
                     throw new BusinessException(ErrorCode.BUSINESS_ERROR,
                             "New parent is a descendant — would create a cycle");
                 }
             }
-            DeptEntity newParent = require(req.parentId());
+            DeptEntity newParent = newParentId == null ? null : require(newParentId);
             String oldPath = d.getPath();
             int oldLevel = d.getLevel() == null ? 1 : d.getLevel();
-            d.setParentId(newParent.getId());
-            d.setLevel(newParent.getLevel() + 1);
-            d.setPath(newParent.getPath() + "/" + d.getId());
+            d.setParentId(newParentId);
+            d.setLevel(newParent == null ? 1 : newParent.getLevel() + 1);
+            d.setPath(newParent == null
+                    ? "/" + d.getId()
+                    : newParent.getPath() + "/" + d.getId());
             // Cascade to the descendants IN THE SAME TRANSACTION. path/level are derived
             // from the parent chain, so rewriting them only on the moved node leaves the
             // tree self-inconsistent: parent_id (what the admin UI renders) stays right
@@ -112,10 +118,9 @@ public class DeptAdminService {
         if (req.name() != null) d.setName(req.name());
         if (req.sortOrder() != null) d.setSortOrder(req.sortOrder());
         if (req.leaderUserId() != null) {
-            // Empty string is the front-end's "clear the leader" payload; only
-            // run the existence probe for a real id.
-            String normalized = normalizeLeader(req.leaderUserId());
-            if (normalized != null) validateLeaderUserId(normalized);
+            // Empty string is the front-end's "clear the leader" payload.
+            String normalized = blankToNull(req.leaderUserId());
+            validateLeaderUserId(normalized);
             d.setLeaderUserId(normalized);
         }
         if (req.status() != null) {
@@ -256,8 +261,8 @@ public class DeptAdminService {
         }
     }
 
-    /** Collapse blank to null so DB stores NULL rather than empty string for "no leader". */
-    private static String normalizeLeader(String leaderUserId) {
-        return (leaderUserId == null || leaderUserId.isBlank()) ? null : leaderUserId.trim();
+    /** "No value" in an id column is NULL: CHAR(26) would pad an empty string to 26 blanks. */
+    private static String blankToNull(String id) {
+        return (id == null || id.isBlank()) ? null : id.trim();
     }
 }
