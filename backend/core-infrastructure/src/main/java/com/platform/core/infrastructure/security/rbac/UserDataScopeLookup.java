@@ -1,7 +1,7 @@
 package com.platform.core.infrastructure.security.rbac;
 
 /**
- * Computes a user's full data-scope decision from persistent storage.
+ * Loads a user's per-role data-scope grants from persistent storage.
  *
  * <p>Defined in infrastructure so the request-scoped {@code DataScopeResolver}
  * does not have to import from {@code core-system}. The implementation lives
@@ -12,9 +12,8 @@ public interface UserDataScopeLookup {
 
     /**
      * @param userId the subject identifier
-     * @return resolved decision; never null. Returns
-     *         {@link DataScopeDecision#empty(String)} if the user has no
-     *         roles or all roles are disabled.
+     * @return the user's grants; never null. {@link DataScopeGrants#empty(String)}
+     *         if the user has no roles or all roles are disabled.
      */
-    DataScopeDecision loadDecision(String userId);
+    DataScopeGrants loadGrants(String userId);
 }

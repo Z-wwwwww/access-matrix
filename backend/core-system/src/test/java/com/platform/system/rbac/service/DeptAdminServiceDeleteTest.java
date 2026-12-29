@@ -10,6 +10,7 @@ import com.platform.system.rbac.entity.DeptEntity;
 import com.platform.system.rbac.entity.RoleDeptEntity;
 import com.platform.system.rbac.mapper.DeptMapper;
 import com.platform.system.rbac.mapper.RoleDeptMapper;
+import com.platform.system.rbac.mapper.UserRoleDeptMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,7 @@ class DeptAdminServiceDeleteTest {
 
     @Mock DeptMapper deptMapper;
     @Mock RoleDeptMapper roleDeptMapper;
+    @Mock UserRoleDeptMapper userRoleDeptMapper;
     @Mock UserMapper userMapper;
     @Mock PermissionCacheService cacheService;
 
@@ -100,6 +102,42 @@ class DeptAdminServiceDeleteTest {
                 });
 
         verify(deptMapper, never()).updateById(any(DeptEntity.class));
+    }
+
+    @Test
+    void disableAndDelete_areBlockedByAUsersOwnCustomScope_evenWithNoRoleRefs() {
+        // The dept is named by a user's role ASSIGNMENT, not by any role.
+        DeptEntity d = dept("d1", "/d1");
+        d.setStatus(1);
+        when(deptMapper.selectById("d1")).thenReturn(d);
+        when(userRoleDeptMapper.countUsersByDeptId("d1", "default")).thenReturn(3L);
+
+        for (org.assertj.core.api.ThrowableAssert.ThrowingCallable call : List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(
+                () -> service.update("d1",
+                        new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(null, null, null, null, 0), false),
+                () -> service.delete("d1", false))) {
+            assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, ex -> {
+                assertThat(ex.errorCode()).isEqualTo(ErrorCode.IN_USE);
+                @SuppressWarnings("unchecked")
+                Map<String, Object> detail = (Map<String, Object>) ex.detail();
+                assertThat(detail).containsEntry("assignments", 3L).containsEntry("roles", 0L);
+            });
+        }
+    }
+
+    @Test
+    void forceDelete_dropsTheDeptFromUsersOwnCustomScopes() {
+        when(deptMapper.selectById("d1")).thenReturn(dept("d1", "/d1"));
+        when(userRoleDeptMapper.countUsersByDeptId("d1", "default")).thenReturn(1L);
+        when(deptMapper.findSubtreeIdsAnyStatus("/d1", "default")).thenReturn(List.of("d1", "d1-1"));
+
+        service.delete("d1", true);
+
+        ArgumentCaptor<UpdateWrapper<com.platform.system.rbac.entity.UserRoleDeptEntity>> cap =
+                ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(userRoleDeptMapper).update(eq(null), cap.capture());
+        assertThat(cap.getValue().getSqlSet()).contains("mark=");
+        assertThat(inValuesOf(cap.getValue())).contains("d1", "d1-1");
     }
 
     @Test

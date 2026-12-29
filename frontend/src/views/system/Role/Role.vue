@@ -8,12 +8,14 @@ import { DataTable } from '@/components/shared/DataTable'
 import { toast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { useDict } from '@/composables/useDict'
+import { usePermission } from '@/composables/usePermission'
 import { Plus, Search, RotateCcw, Pencil, Trash2 } from 'lucide-vue-next'
 import { getRoleListApi, deleteRoleApi } from '@/services/role'
 import RoleEdit from './RoleEdit.vue'
 
 const { t } = useI18n()
 const { confirm } = useConfirm()
+const { hasRole, hasPermission } = usePermission()
 const dataScope = useDict('data_scope')
 const commonStatus = useDict('common_status')
 
@@ -33,6 +35,12 @@ const columns = computed(() => [
   { key: 'status', title: t('role.column.status'), minWidth: '80px', align: 'center' },
   { key: 'actions', title: t('role.column.actions'), minWidth: '120px', align: 'center', sticky: 'right' }
 ])
+
+/** Tooltip explaining why a role is read-only for the caller, or null when it is not. */
+function readOnlyReason(row, builtInKey) {
+  if (row.isBuiltIn === 1) return t(builtInKey)
+  return hasRole(row.id) && !hasPermission('tenant:*') ? t('role.edit.ownRoleHint') : null
+}
 
 async function fetchData() {
   loading.value = true
@@ -140,14 +148,14 @@ onMounted(fetchData)
           <div class="inline-flex items-center gap-1">
             <button v-permission="'role:update'"
                     class="h-7 px-2 rounded hover:bg-muted text-xs inline-flex items-center gap-1"
-                    :title="row.isBuiltIn === 1 ? t('role.tooltip.viewOnly') : t('role.tooltip.edit')"
+                    :title="readOnlyReason(row, 'role.tooltip.viewOnly') || t('role.tooltip.edit')"
                     @click="openEdit(row)">
               <Pencil class="size-3.5" />
             </button>
             <button v-permission="'role:delete'"
                     class="h-7 px-2 rounded hover:bg-destructive/10 text-destructive text-xs inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
-                    :disabled="row.isBuiltIn === 1"
-                    :title="row.isBuiltIn === 1 ? t('role.tooltip.deleteDisabled') : t('common.button.delete')"
+                    :disabled="!!readOnlyReason(row, 'role.tooltip.deleteDisabled')"
+                    :title="readOnlyReason(row, 'role.tooltip.deleteDisabled') || t('common.button.delete')"
                     @click="handleDelete(row)">
               <Trash2 class="size-3.5" />
             </button>

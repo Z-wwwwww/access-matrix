@@ -37,12 +37,21 @@ export default {
       emailRequired: '초대 메일 방식은 이메일이 필요합니다',
       superAdminSingleton: '슈퍼 관리자 역할은 테넌트 소유자 전용이며 다른 사용자에게 부여할 수 없습니다',
       roleNotFound: '선택한 역할 중 일부가 이 테넌트에 존재하지 않습니다. 페이지를 새로고침한 뒤 다시 시도하세요',
+      scopeDeptRequired: '사용자 정의 데이터 범위에는 부서를 하나 이상 선택해야 합니다',
+      scopeDeptNotFound: '선택한 부서 중 일부가 존재하지 않습니다. 페이지를 새로고침한 뒤 다시 시도하세요',
       adminProtected: '이 관리자 계정은 보호되어 다른 사용자가 수정·정지·삭제·강제 로그아웃할 수 없습니다. 관리자 본인이 프로필 페이지에서 자신의 정보를 수정하세요',
       noKeycloakLink: '이 사용자는 Keycloak 계정과 연동되어 있지 않아 비밀번호를 재설정할 수 없습니다',
       selfManagementForbidden: '여기서는 본인 계정을 관리할 수 없습니다. 본인 정보는 프로필 페이지에서 수정하세요'
     },
     role: {
-      superPermissionReserved: '테넌트 전체 슈퍼 권한은 내장 슈퍼 관리자 역할 전용이며 사용자 정의 역할에 할당할 수 없습니다'
+      superPermissionReserved: '테넌트 전체 슈퍼 권한은 내장 슈퍼 관리자 역할 전용이며 사용자 정의 역할에 할당할 수 없습니다',
+      ownRoleForbidden: '본인이 보유한 역할은 변경하거나 삭제할 수 없습니다. 다른 관리자에게 요청하세요'
+    },
+    grant: {
+      beyondOwn: '본인의 권한이나 데이터 범위를 넘어 부여할 수 없습니다. 본인이 가진 권한만, 본인의 데이터 범위 안에서 부여할 수 있습니다'
+    },
+    dataScope: {
+      outOfScope: '이 데이터는 해당 작업이 허용된 데이터 범위를 벗어났습니다'
     },
     auth: {
       sessionTerminated: '관리자에 의해 세션이 종료되었습니다. 다시 로그인해 주세요',
@@ -782,7 +791,13 @@ export default {
         updateFailed: '업데이트 실패',
         createFailed: '생성 실패',
         assignRolesFailed: '역할 할당 실패',
-        loadRolesFailed: '이 사용자의 현재 역할을 불러오지 못했습니다. 회수되는 것을 막기 위해 저장을 중단했습니다. 닫았다가 다시 열어 주세요.'
+        loadRolesFailed: '이 사용자의 현재 역할을 불러오지 못했습니다. 회수되는 것을 막기 위해 저장을 중단했습니다. 닫았다가 다시 열어 주세요.',
+        scopeDeptRequired: '역할 "{role}"은(는) 사용자 정의 범위입니다. 부서를 하나 이상 선택하세요'
+      },
+      scope: {
+        title: '역할별 데이터 범위',
+        hint: '이 사용자에게만 적용됩니다. 별도로 지정하지 않으면 역할에 설정된 기본 범위를 따릅니다.',
+        inherit: '역할 기본값 사용({scope})'
       }
     },
     resetPassword: {
@@ -840,6 +855,7 @@ export default {
       titleEdit: '역할 편집',
       titleCreate: '역할 신규',
       lockedHint: '기본 제공 역할은 읽기 전용입니다. 명칭·데이터 범위·권한/메뉴/부서 할당을 변경하면 인증 루프나 권한 드리프트가 발생할 수 있습니다.',
+      ownRoleHint: '본인이 보유한 역할이므로 조회만 가능합니다. 변경이 필요하면 다른 관리자에게 요청하세요.',
       tab: {
         permissions: '권한',
         menus: '메뉴',
@@ -848,7 +864,7 @@ export default {
       label: {
         name: '명칭',
         description: '설명',
-        dataScope: '데이터 범위',
+        dataScope: '기본 데이터 범위',
         status: '상태'
       },
       option: {
@@ -873,6 +889,7 @@ export default {
         impliedTag: '(자동)',
         impliedTooltip: '상위 부서 선택에 의해 자동 포함됩니다. 제외하려면 상위 선택을 해제하세요.'
       },
+      dataScopeHint: '사용자에게 할당할 때 개별적으로 지정할 수 있습니다.',
       invalidDepts: {
         title: '무효화된 부서 바인딩',
         hint: '다음 부서는 비활성화 또는 삭제되어 데이터 가시성을 부여하지 않으며, 아래 트리에서 편집할 수 없습니다. 제거 후 저장하는 것을 권장합니다.',
@@ -880,7 +897,8 @@ export default {
         remove: '제거'
       },
       tooltip: {
-        locked: '기본 제공 역할은 편집할 수 없습니다'
+        locked: '기본 제공 역할은 편집할 수 없습니다',
+        notHeld: '본인에게 없는 권한이라 역할에 부여할 수 없습니다'
       }
     }
   },
@@ -909,8 +927,8 @@ export default {
     confirm: {
       deleteTitle: '부서 삭제',
       deleteMessage: '「{name}」을(를) 삭제하시겠습니까?',
-      disableInUseMessage: '{roles}개의 역할이 이 부서를 사용자 지정 데이터 범위로 지정하고 있습니다. 비활성화하면 해당 역할은 이 부서의 데이터를 볼 수 없게 됩니다(활성 상태인 하위 부서는 영향 없음). 그래도 비활성화하시겠습니까?',
-      inUseMessage: '이 부서에는: 하위 부서 {children}개, 소속 사용자 {users}명, 참조 역할 {roles}개(SCOPE_CUSTOM 데이터 범위)가 있습니다.\n\n강제 삭제하면 이 부서와 모든 하위 부서를 함께 소프트 삭제하며, 소속 사용자의 부서 설정 및 참조 역할의 커스텀 데이터 범위에서도 해제됩니다. 계속하시겠습니까?'
+      disableInUseMessage: '{roles}개의 역할과 사용자 {assignments}명의 역할 할당이 이 부서를 사용자 지정 데이터 범위로 지정하고 있습니다. 비활성화하면 해당 역할과 사용자는 이 부서의 데이터를 볼 수 없게 됩니다(활성 상태인 하위 부서는 영향 없음). 그래도 비활성화하시겠습니까?',
+      inUseMessage: '이 부서에는: 하위 부서 {children}개, 소속 사용자 {users}명, 참조 역할 {roles}개(SCOPE_CUSTOM 데이터 범위), 이 부서를 개별 범위로 지정한 사용자 {assignments}명이 있습니다.\n\n강제 삭제하면 이 부서와 모든 하위 부서를 함께 소프트 삭제하며, 소속 사용자의 부서 설정 및 참조 역할과 사용자의 커스텀 데이터 범위에서도 해제됩니다. 계속하시겠습니까?'
     },
     edit: {
       titleEdit: '부서 편집',

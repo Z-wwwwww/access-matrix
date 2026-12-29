@@ -37,12 +37,21 @@ export default {
       emailRequired: '邀請信件方式需要填寫信箱',
       superAdminSingleton: '超級管理員角色為租戶擁有者保留，不能授予其他使用者',
       roleNotFound: '所選角色中有的已不存在於本租戶，請重新載入頁面後重試',
+      scopeDeptRequired: '自訂資料範圍至少要選擇一個部門',
+      scopeDeptNotFound: '所選部門中有的已不存在，請重新載入頁面後重試',
       adminProtected: '該管理員帳號受保護，其他使用者不能修改、停用、刪除或強制登出；管理員本人可在「個人資料」頁修改自己的資訊',
       noKeycloakLink: '該使用者未關聯 Keycloak 帳號，無法重設密碼',
       selfManagementForbidden: '不能在此管理自己的帳號，請在「個人資料」頁修改自己的資訊'
     },
     role: {
-      superPermissionReserved: '租戶級超級權限為內建超級管理員角色保留，不能指派給自訂角色'
+      superPermissionReserved: '租戶級超級權限為內建超級管理員角色保留，不能指派給自訂角色',
+      ownRoleForbidden: '不能修改或刪除自己持有的角色，請由其他管理員操作'
+    },
+    grant: {
+      beyondOwn: '不能授予超出自己的權限或資料範圍：只能指派你自己擁有的權限，資料範圍也不能比你的更大'
+    },
+    dataScope: {
+      outOfScope: '該資料不在您可執行此操作的資料範圍內'
     },
     auth: {
       sessionTerminated: '工作階段已被管理員終止，請重新登入',
@@ -782,7 +791,13 @@ export default {
         updateFailed: '更新失敗',
         createFailed: '建立失敗',
         assignRolesFailed: '角色指派失敗',
-        loadRolesFailed: '未能讀取該使用者目前的角色，為避免被收回已阻擋儲存。請關閉後重新開啟重試。'
+        loadRolesFailed: '未能讀取該使用者目前的角色，為避免被收回已阻擋儲存。請關閉後重新開啟重試。',
+        scopeDeptRequired: '角色「{role}」選擇了自訂範圍，請至少勾選一個部門'
+      },
+      scope: {
+        title: '各角色的資料範圍',
+        hint: '只影響該使用者。不單獨指定時，沿用角色上設定的預設範圍。',
+        inherit: '沿用角色預設（{scope}）'
       }
     },
     resetPassword: {
@@ -840,6 +855,7 @@ export default {
       titleEdit: '編輯角色',
       titleCreate: '新增角色',
       lockedHint: '內建角色為唯讀。修改名稱、資料範圍或權限/選單/部門分配可能引起認證循環或權限漂移。',
+      ownRoleHint: '這是你自己持有的角色，僅可檢視。需要調整時請由其他管理員操作。',
       tab: {
         permissions: '權限',
         menus: '選單',
@@ -848,7 +864,7 @@ export default {
       label: {
         name: '名稱',
         description: '說明',
-        dataScope: '資料範圍',
+        dataScope: '預設資料範圍',
         status: '狀態'
       },
       option: {
@@ -873,6 +889,7 @@ export default {
         impliedTag: '（包含）',
         impliedTooltip: '勾選父部門時自動包含。若需移除，請先取消上級勾選。'
       },
+      dataScopeHint: '分配給使用者時，可以為該使用者單獨指定。',
       invalidDepts: {
         title: '已失效的部門綁定',
         hint: '以下部門已被停用或刪除，不再賦予任何資料可見性，且無法在下方樹中編輯。建議移除後儲存。',
@@ -880,7 +897,8 @@ export default {
         remove: '移除'
       },
       tooltip: {
-        locked: '內建角色不可編輯'
+        locked: '內建角色不可編輯',
+        notHeld: '你沒有這個權限，不能授予給角色'
       }
     }
   },
@@ -909,8 +927,8 @@ export default {
     confirm: {
       deleteTitle: '刪除部門',
       deleteMessage: '刪除「{name}」嗎？',
-      disableInUseMessage: '有 {roles} 個角色把該部門設為自訂資料範圍。停用後，這些角色將看不到該部門的資料（仍啟用的子部門不受影響）。仍要停用嗎？',
-      inUseMessage: '該部門有：子部門 {children} 個、所屬使用者 {users} 個、角色參照 {roles} 個（含其 SCOPE_CUSTOM 範圍）。\n\n強制刪除將級聯軟刪該部門及所有子部門，所屬使用者的部門設定會被清空，相關角色的自訂資料範圍中也會移除該部門。是否繼續？'
+      disableInUseMessage: '有 {roles} 個角色、{assignments} 個使用者的角色分配把該部門設為自訂資料範圍。停用後，他們將看不到該部門的資料（仍啟用的子部門不受影響）。仍要停用嗎？',
+      inUseMessage: '該部門有：子部門 {children} 個、所屬使用者 {users} 個、角色參照 {roles} 個（含其 SCOPE_CUSTOM 範圍）、單獨指定了該部門範圍的使用者 {assignments} 個。\n\n強制刪除將級聯軟刪該部門及所有子部門，所屬使用者的部門設定會被清空，相關角色和使用者的自訂資料範圍中也會移除該部門。是否繼續？'
     },
     edit: {
       titleEdit: '編輯部門',

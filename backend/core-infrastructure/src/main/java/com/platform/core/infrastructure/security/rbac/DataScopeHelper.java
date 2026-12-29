@@ -10,7 +10,7 @@ import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
  * <p>Usage in a service method:
  *
  * <pre>{@code
- * DataScopeDecision scope = dataScopeResolver.currentDecision();
+ * DataScopeDecision scope = dataScopeResolver.decisionFor(CustomerPermissions.CUSTOMER_READ);
  * LambdaQueryWrapper<Customer> w = new LambdaQueryWrapper<>();
  * w.eq(...business filters...);
  * DataScopeHelper.apply(w, scope, Customer::getDeptId, Customer::getCreateUser);

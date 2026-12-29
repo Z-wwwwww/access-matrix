@@ -3,6 +3,7 @@ package com.platform.architecture;
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.platform.core.common.security.DataScope;
 import com.platform.core.common.security.RequiresPermission;
 import com.platform.core.infrastructure.persistence.BaseEntity;
 import org.junit.jupiter.api.BeforeAll;
@@ -30,11 +31,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -446,15 +449,21 @@ public class ArchitectureTest {
             "DeptMapper#findAllForTenant",
             "DeptMapper#reRootDescendants",
             "MenuMapper#findMenusByUserId",
+            "PermissionMapper#findPermissionCodesByRoleId",
             "PermissionMapper#findPermissionCodesByUserId",
             "RoleDeptMapper#findDeptIdsByRoleId",
             "RoleDeptMapper#findActiveDeptIdsByRoleId",
             "RoleMapper#findRoleIdsByUserId",
+            "RoleMapper#lockForGrant",
             "RoleMapper#findRolesByUserId",
             "RoleMenuMapper#findActiveMenuIdsByRoleId",
             "RolePermissionMapper#findActivePermissionIdsByRoleId",
+            "UserRoleDeptMapper#countUsersByDeptId",
+            "UserRoleDeptMapper#findActiveByUserId",
+            "UserRoleDeptMapper#findDeptIdsByRoleId",
             "UserRoleMapper#findUserIdsByRoleId",
-            "UserRoleMapper#findActiveRoleIdsByUserId",
+            "UserRoleMapper#findActiveByUserId",
+            "UserRoleMapper#findHolderScopes",
             "UserRoleMapper#existsActiveLink",
             "UserRoleMapper#countActiveHoldersByRoleId",
             "UserRoleMapper#countLiveRoles",
@@ -671,6 +680,65 @@ public class ArchitectureTest {
                 .as("Business code must reach platform data through core SERVICES (e.g. DictQueryService), "
                         + "not core mappers. Add to BUSINESS_CORE_MAPPER_OK only with a written reason.")
                 .isEmpty();
+    }
+
+    // ─── data scope ───────────────────────────────────────────────────
+
+    /** The mappers {@code DataScopeAspect} guards, by simple name. */
+    private Set<String> dataScopedMappers() {
+        Set<String> out = new LinkedHashSet<>();
+        for (Class<?> m : mappers) {
+            boolean scoped = m.isAnnotationPresent(DataScope.class)
+                    || Arrays.stream(m.getDeclaredMethods()).anyMatch(x -> x.isAnnotationPresent(DataScope.class));
+            if (scoped) out.add(m.getSimpleName());
+        }
+        return out;
+    }
+
+    /** Fetches by primary key on a data-scoped mapper in a class that never checks row visibility. */
+    static List<String> ungatedByIdReads(String source, Set<String> scopedMappers) {
+        List<String> out = new ArrayList<>();
+        if (!source.contains("@Service") || source.contains("DataScopeHelper.isVisible(")) return out;
+        Matcher field = Pattern.compile("\\b(\\w+Mapper)\\s+(\\w+)\\s*;").matcher(source);
+        while (field.find()) {
+            if (!scopedMappers.contains(field.group(1))) continue;
+            Matcher read = Pattern.compile("\\b" + field.group(2)
+                    + "\\s*\\.\\s*(selectById|selectByIds|selectBatchIds)\\s*\\(").matcher(source);
+            while (read.find()) out.add(field.group(1) + "." + read.group(1));
+        }
+        return out;
+    }
+
+    /**
+     * {@code DataScopeAspect} only sees query wrappers; {@code selectById} has none, so
+     * a service that forgets the row-level check hands out any row in the tenant to
+     * whoever guesses its id — silently, in every environment (backend Hard Rule 14).
+     */
+    @Test
+    @DisplayName("Services reading a data-scoped entity by id check that the caller may see the row")
+    void data_scoped_by_id_reads_are_visibility_checked() throws IOException {
+        Set<String> scoped = dataScopedMappers();
+        assertThat(scoped).as("no @DataScope mapper found — the rule would be vacuous").isNotEmpty();
+        List<String> offenders = new ArrayList<>();
+        for (Path root : moduleSources("business-")) {
+            for (Path f : javaFiles(root)) {
+                for (String read : ungatedByIdReads(Files.readString(f, StandardCharsets.UTF_8), scoped)) {
+                    offenders.add(f.getFileName() + " → " + read);
+                }
+            }
+        }
+        assertThat(offenders)
+                .as("Gate the fetched row with DataScopeHelper.isVisible(...) — see TaskService.loadVisibleOr404")
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("The by-id visibility rule actually detects an ungated read")
+    void data_scoped_by_id_rule_detects_an_ungated_read() {
+        String service = "@Service class S { private final TaskMapper tasks; T get(String id) { return tasks.selectById(id); } }";
+        assertThat(ungatedByIdReads(service, Set.of("TaskMapper"))).containsExactly("TaskMapper.selectById");
+        assertThat(ungatedByIdReads(service, Set.of("OtherMapper"))).isEmpty();
+        assertThat(ungatedByIdReads(service + " // DataScopeHelper.isVisible(", Set.of("TaskMapper"))).isEmpty();
     }
 
     // ─── time model ───────────────────────────────────────────────────

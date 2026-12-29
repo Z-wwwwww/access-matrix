@@ -322,6 +322,24 @@ public class AuthSchemaBootstrap {
                     """);
             jdbc.execute("CREATE UNIQUE INDEX IF NOT EXISTS uk_core_rbac_role_dept ON core_rbac_role_dept (tenant_id, role_id, dept_id) WHERE mark = 1");
 
+            // ---------- V60 per-assignment data scope ----------
+            jdbc.execute("ALTER TABLE core_rbac_user_role ADD COLUMN IF NOT EXISTS data_scope SMALLINT");
+            jdbc.execute("""
+                    CREATE TABLE IF NOT EXISTS core_rbac_user_role_dept (
+                        id CHAR(26) PRIMARY KEY,
+                        tenant_id VARCHAR(64) NOT NULL,
+                        user_id CHAR(26) NOT NULL,
+                        role_id CHAR(26) NOT NULL,
+                        dept_id CHAR(26) NOT NULL,
+                        mark SMALLINT NOT NULL DEFAULT 1,
+                        create_user VARCHAR(64),
+                        update_user VARCHAR(64),
+                        create_time TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        update_time TIMESTAMPTZ NOT NULL DEFAULT now()
+                    )
+                    """);
+            jdbc.execute("CREATE UNIQUE INDEX IF NOT EXISTS uk_core_rbac_user_role_dept ON core_rbac_user_role_dept (tenant_id, user_id, role_id, dept_id) WHERE mark = 1");
+
             // ---------- V8 oplog ----------
             jdbc.execute("""
                     CREATE TABLE IF NOT EXISTS core_oplog (

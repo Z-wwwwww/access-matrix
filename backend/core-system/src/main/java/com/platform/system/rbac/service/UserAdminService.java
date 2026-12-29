@@ -21,20 +21,29 @@ import com.platform.core.infrastructure.security.keycloak.KeycloakUserService;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
 import com.platform.system.auth.service.InviteTokenService;
+import com.platform.system.dict.builtin.DataScopeDict;
 import com.platform.system.rbac.dto.UserDto;
+import com.platform.system.rbac.entity.DeptEntity;
+import com.platform.system.rbac.entity.UserRoleDeptEntity;
 import com.platform.system.rbac.entity.UserRoleEntity;
+import com.platform.system.rbac.mapper.DeptMapper;
+import com.platform.system.rbac.mapper.UserRoleDeptMapper;
 import com.platform.system.rbac.mapper.UserRoleMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class UserAdminService {
@@ -45,10 +54,13 @@ public class UserAdminService {
 
     private final UserMapper userMapper;
     private final UserRoleMapper userRoleMapper;
+    private final UserRoleDeptMapper userRoleDeptMapper;
+    private final DeptMapper deptMapper;
     private final BuiltInRoleLookup roleLookup;
     private final PasswordEncoder encoder;
     private final PasswordPolicyService passwordPolicy;
     private final PermissionCacheService cacheService;
+    private final GrantCeiling ceiling;
     private final SessionTerminationService sessionTermination;
     private final NumberingService numberingService;
     // The following four are only wired when app.security.mode=oidc (the
@@ -61,10 +73,13 @@ public class UserAdminService {
 
     public UserAdminService(UserMapper userMapper,
                             UserRoleMapper userRoleMapper,
+                            UserRoleDeptMapper userRoleDeptMapper,
+                            DeptMapper deptMapper,
                             BuiltInRoleLookup roleLookup,
                             PasswordEncoder encoder,
                             PasswordPolicyService passwordPolicy,
                             PermissionCacheService cacheService,
+                            GrantCeiling ceiling,
                             SessionTerminationService sessionTermination,
                             NumberingService numberingService,
                             ObjectProvider<KeycloakUserService> keycloakProvider,
@@ -73,10 +88,13 @@ public class UserAdminService {
                             AppMailProperties mailProps) {
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
+        this.userRoleDeptMapper = userRoleDeptMapper;
+        this.deptMapper = deptMapper;
         this.roleLookup = roleLookup;
         this.encoder = encoder;
         this.passwordPolicy = passwordPolicy;
         this.cacheService = cacheService;
+        this.ceiling = ceiling;
         this.sessionTermination = sessionTermination;
         this.numberingService = numberingService;
         this.keycloakProvider = keycloakProvider;
@@ -350,6 +368,7 @@ public class UserAdminService {
         userRoleMapper.update(null,
                 new UpdateWrapper<UserRoleEntity>().eq("user_id", id).eq("mark", 1)
                         .set("mark", 0).set("update_user", "system"));
+        clearAssignmentDepts(id);
         cacheService.evictUser(id);
         // Any access token still in flight must die — without this kick a
         // deleted user could keep hitting /menu/me etc. until their token
@@ -372,17 +391,29 @@ public class UserAdminService {
         }
     }
 
-    public List<String> listRoleIds(String userId) {
+    public List<UserDto.RoleAssignment> listRoleAssignments(String userId) {
         require(userId);
+        String tid = RequestContext.tenantIdOrDefault();
         // JOIN to role.mark=1 + role.tenant_id — never return dangling links to
         // soft-deleted (or another tenant's) roles, which would otherwise surface
         // as "ghost selections" in the assignment dialog and trip the existence
         // check on save. Same rationale as RoleAdminService.listPermissionIds.
-        return userRoleMapper.findActiveRoleIdsByUserId(userId, RequestContext.tenantIdOrDefault());
+        List<UserRoleEntity> links = userRoleMapper.findActiveByUserId(userId, tid);
+        Map<String, List<String>> deptsByRole = userRoleDeptMapper.findActiveByUserId(userId, tid).stream()
+                .collect(Collectors.groupingBy(UserRoleDeptEntity::getRoleId,
+                        Collectors.mapping(UserRoleDeptEntity::getDeptId, Collectors.toList())));
+        return links.stream()
+                .map(l -> new UserDto.RoleAssignment(l.getRoleId(), l.getDataScope(),
+                        deptsByRole.getOrDefault(l.getRoleId(), List.of())))
+                .toList();
     }
 
+    /**
+     * Replace the user's roles. Each assignment may narrow or widen the role's
+     * default data scope for this user only (null = inherit it).
+     */
     @Transactional
-    public void assignRoles(String userId, List<String> roleIds) {
+    public void assignRoles(String userId, List<UserDto.RoleAssignment> assignments) {
         assertNotSelf(userId);
         UserEntity u = require(userId);
         // The SUPER_ADMIN holder is a protected admin → fully read-only here,
@@ -393,9 +424,6 @@ public class UserAdminService {
         assertNotProtectedAdmin(u);
         String tid = RequestContext.tenantIdOrDefault();
         String superRoleId = roleLookup.superAdminRoleId(tid);
-        if (superRoleId != null && roleIds != null && roleIds.contains(superRoleId)) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "error.user.superAdminSingleton");
-        }
         // Sanitise ONCE and drive both the validation and the writes off the same
         // set. Previously assertRolesExist deduped + dropped null/blank internally
         // while the insert loop below iterated the RAW request list, so the two
@@ -407,18 +435,93 @@ public class UserAdminService {
         //   ["R1",""]   → violates fk_core_rbac_user_role_role
         // The three sibling bind methods in RoleAdminService never had this gap —
         // they run every id through dedupOrEmpty first.
-        LinkedHashSet<String> dedup = dedupOrEmpty(roleIds);
-        assertRolesExist(dedup, tid);
+        Map<String, UserDto.RoleAssignment> byRole = sanitise(assignments);
+        if (superRoleId != null && byRole.containsKey(superRoleId)) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "error.user.superAdminSingleton");
+        }
+        assertRolesExist(byRole.keySet(), tid);
+        assertScopesValid(byRole.values());
+        ceiling.lockRoles(byRole.keySet());
+        Map<String, UserDto.RoleAssignment> current = listRoleAssignments(userId).stream()
+                .collect(Collectors.toMap(UserDto.RoleAssignment::roleId, a -> a));
+        for (UserDto.RoleAssignment a : byRole.values()) {
+            if (!sameScope(a, current.get(a.roleId()))) ceiling.assertCanAssign(u, a);
+        }
         userRoleMapper.update(null,
                 new UpdateWrapper<UserRoleEntity>().eq("user_id", userId).eq("mark", 1)
                         .set("mark", 0).set("update_user", "system"));
-        for (String roleId : dedup) {
+        clearAssignmentDepts(userId);
+        for (UserDto.RoleAssignment a : byRole.values()) {
             UserRoleEntity link = new UserRoleEntity();
             link.setUserId(userId);
-            link.setRoleId(roleId);
+            link.setRoleId(a.roleId());
+            link.setDataScope(a.dataScope());
             userRoleMapper.insert(link);
+            for (String deptId : a.deptIds()) {
+                UserRoleDeptEntity d = new UserRoleDeptEntity();
+                d.setUserId(userId);
+                d.setRoleId(a.roleId());
+                d.setDeptId(deptId);
+                userRoleDeptMapper.insert(d);
+            }
         }
         cacheService.evictUser(userId);
+    }
+
+    /**
+     * Role id → assignment, in request order: entries without a role id are
+     * dropped, a repeated role keeps its first entry, and {@code deptIds} is
+     * deduped for a CUSTOM scope and emptied for any other (so departments left
+     * over from a scope the admin switched away from are never stored).
+     */
+    private static Map<String, UserDto.RoleAssignment> sanitise(List<UserDto.RoleAssignment> assignments) {
+        Map<String, UserDto.RoleAssignment> out = new LinkedHashMap<>();
+        if (assignments == null) return out;
+        for (UserDto.RoleAssignment a : assignments) {
+            if (a == null || a.roleId() == null || a.roleId().isBlank()) continue;
+            List<String> deptIds = isCustom(a.dataScope())
+                    ? List.copyOf(dedupOrEmpty(a.deptIds()))
+                    : List.of();
+            out.putIfAbsent(a.roleId(), new UserDto.RoleAssignment(a.roleId(), a.dataScope(), deptIds));
+        }
+        return out;
+    }
+
+    /** Whether the user already holds this role with exactly this scope. */
+    private static boolean sameScope(UserDto.RoleAssignment a, UserDto.RoleAssignment held) {
+        return held != null
+                && Objects.equals(a.dataScope(), held.dataScope())
+                && Set.copyOf(a.deptIds()).equals(Set.copyOf(held.deptIds()));
+    }
+
+    private static boolean isCustom(Integer dataScope) {
+        return dataScope != null && dataScope == DataScopeDict.CUSTOM.code();
+    }
+
+    /** Known scope codes only; a CUSTOM scope needs at least one department, all live and of this tenant. */
+    private void assertScopesValid(Collection<UserDto.RoleAssignment> assignments) {
+        Set<String> deptIds = new HashSet<>();
+        for (UserDto.RoleAssignment a : assignments) {
+            if (a.dataScope() == null) continue;
+            DictEnum.requireValid(DataScopeDict.class, a.dataScope(), "dataScope");
+            // An empty CUSTOM scope means "sees nothing" — never what the admin meant.
+            if (isCustom(a.dataScope()) && a.deptIds().isEmpty()) {
+                throw new BusinessException(ErrorCode.BUSINESS_ERROR, "error.user.scopeDeptRequired");
+            }
+            deptIds.addAll(a.deptIds());
+        }
+        if (deptIds.isEmpty()) return;
+        // Tenant scoping comes from the MP interceptor, as in RoleAdminService.bindDepts.
+        Long found = deptMapper.selectCount(new QueryWrapper<DeptEntity>().eq("mark", 1).in("id", deptIds));
+        if (found == null || found.intValue() != deptIds.size()) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "error.user.scopeDeptNotFound");
+        }
+    }
+
+    private void clearAssignmentDepts(String userId) {
+        userRoleDeptMapper.update(null,
+                new UpdateWrapper<UserRoleDeptEntity>().eq("user_id", userId).eq("mark", 1)
+                        .set("mark", 0).set("update_user", "system"));
     }
 
     /**
@@ -653,9 +756,13 @@ public class UserAdminService {
                 u.getStatus(), isBuiltInAdmin(u), superAdminIds.contains(u.getId()));
     }
 
-    /** Whether {@code u} is the platform's read-only built-in admin row. */
+    /**
+     * Whether {@code u} is the built-in admin row. {@code LocalAdminSeeder} only ever
+     * creates it in the demo tenant; elsewhere the same username is an ordinary user.
+     */
     private static boolean isBuiltInAdmin(UserEntity u) {
-        return BUILTIN_ADMIN_USERNAME.equalsIgnoreCase(u.getUsername());
+        return DEFAULT_TENANT.equals(u.getTenantId())
+                && BUILTIN_ADMIN_USERNAME.equalsIgnoreCase(u.getUsername());
     }
 
     /**

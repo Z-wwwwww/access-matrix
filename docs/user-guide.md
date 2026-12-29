@@ -114,7 +114,7 @@
 |---|---|
 | email / displayName / deptId / status | 业务表直接 update |
 | **password** | **不能在这改** —— 用户自己去 Keycloak Account Console；管理员需要重置密码用 Keycloak admin API |
-| **role 分配** | 业务侧 `user_role` 表，立刻生效（触发 `evictUser` 让 Redis 缓存失效） |
+| **role 分配** | 业务侧 `user_role` 表，立刻生效（触发 `evictUser`，所有后端实例的权限缓存一起失效） |
 
 ### 2.6 删除用户
 
@@ -165,7 +165,9 @@ user:*            role:read        ❌
 
 ### 3.3 给角色分配权限
 
-进入 **系统 → 角色** → 点角色 → "权限" tab → 树形选择权限。保存后立即生效（Redis cache evict）。
+进入 **系统 → 角色** → 点角色 → "权限" tab → 树形选择权限。保存后立即生效（所有后端实例的权限缓存一起失效）。
+
+非超级管理员只能授予**自己拥有**的权限，数据范围也不能比自己的大；自己持有的角色只能查看，要请其他管理员修改。
 
 ### 3.4 给用户分配角色
 
@@ -189,7 +191,7 @@ user:*            role:read        ❌
 
 ## 4. 数据范围（5 种 scope）
 
-同一个 endpoint，不同用户看到不同的数据行。由角色的 `data_scope` 字段决定：
+同一个 endpoint，不同用户看到不同的数据行。角色上设默认范围；把角色分配给某个用户时，可以在用户编辑里为他单独改（不改就沿用角色默认）：
 
 | Scope | 含义 | 典型角色 |
 |---|---|---|
@@ -197,24 +199,24 @@ user:*            role:read        ❌
 | **2 DEPT_AND_SUB** | 自己部门 + 所有子部门 | 部门长 |
 | **3 DEPT** | 仅自己部门 | 课长 |
 | **4 SELF** | 仅自己创建的 | 一般员工 |
-| **5 CUSTOM** | `role_dept` 表显式绑定的部门 | 跨部门联络人 |
+| **5 CUSTOM** | 指定的部门（含其子部门） | 跨部门联络人 |
 
 ### 4.1 业务侧怎么用
 
-在 Mapper / Service 上加 `@DataScope` 注解：
+Service 里取**当前操作所需权限**的范围，显式加到查询条件上：
 
 ```java
-@DataScope(deptColumn = "dept_id", userColumn = "create_user")
-public List<Task> findAll() {
-    return taskMapper.selectList(null);
-}
+DataScopeDecision decision = dataScopeResolver.decisionFor(DemoPermissions.TASK_READ);
+DataScopeHelper.apply(wrapper, decision, TaskEntity::getDeptId, TaskEntity::getCreateUser);
 ```
 
-`DataScopeAspect` 切面自动在 SQL 后追加 `AND (dept_id IN (...) OR create_user = ...)` 条件。
+效果是追加 `AND (dept_id IN (...) OR create_user = ...)`。Mapper 方法上的 `@DataScope` 注解只负责检查：漏调 `apply` 时请求直接报错（所有环境）。按 id 查/改/删的写法见 [data-scope demo](data-scope-demo.md)。
 
 ### 4.2 多角色 union 规则
 
-一个用户多个角色 → **数据范围取并集**（更宽）。例：用户同时有 DEPT 和 SELF 角色 → 看自己部门 + 所有自己创建的（即使不在本部门）。
+范围按**权限**分别计算，只看带有该权限的角色。同一个权限来自多个角色时**取并集**（更宽）。例：DEPT 和 SELF 两个角色都有“查看任务” → 看自己部门 + 所有自己创建的（即使不在本部门）。
+
+反过来，一个角色能查看全部、另一个角色只能删除自己创建的 → 看得到全部，但只能删自己的。
 
 ### 4.3 demo 演示
 
@@ -315,7 +317,7 @@ V20 把唯一约束改成 `(tenant_id, username)` 复合。两个租户都能有
 
 1. 系统 → 用户 → 点用户 → 角色 tab
 2. 勾上 `SUPER_ADMIN`（或自建的 "Admin" 角色）
-3. 保存 → 该用户 Redis 缓存自动失效，下次请求生效
+3. 保存 → 该用户的权限缓存自动失效，下次请求生效
 4. （可选）触发"强制下线" 让用户重新登录刷新所有客户端
 
 ### 9.3 员工离职
@@ -330,7 +332,7 @@ V20 把唯一约束改成 `(tenant_id, username)` 复合。两个租户都能有
 1. 系统 → 角色 → 找他的角色
 2. 权限 tab → 看是否勾了对应权限
 3. 没勾 → 勾上保存 → 让他刷新页面
-4. 如果是数据范围问题（看到了页面但列表空）→ 检查角色的 `data_scope` 字段
+4. 如果是数据范围问题（看到了页面但列表空）→ 先看用户编辑里“各角色的数据范围”有没有单独指定，没有再看角色的默认数据范围
 
 ---
 

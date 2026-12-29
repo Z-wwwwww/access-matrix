@@ -14,8 +14,10 @@ import com.platform.system.auth.mapper.UserMapper;
 import com.platform.system.rbac.dto.DeptAdminDto;
 import com.platform.system.rbac.entity.DeptEntity;
 import com.platform.system.rbac.entity.RoleDeptEntity;
+import com.platform.system.rbac.entity.UserRoleDeptEntity;
 import com.platform.system.rbac.mapper.DeptMapper;
 import com.platform.system.rbac.mapper.RoleDeptMapper;
+import com.platform.system.rbac.mapper.UserRoleDeptMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,15 +26,18 @@ public class DeptAdminService {
 
     private final DeptMapper deptMapper;
     private final RoleDeptMapper roleDeptMapper;
+    private final UserRoleDeptMapper userRoleDeptMapper;
     private final UserMapper userMapper;
     private final PermissionCacheService cacheService;
 
     public DeptAdminService(DeptMapper deptMapper,
                             RoleDeptMapper roleDeptMapper,
+                            UserRoleDeptMapper userRoleDeptMapper,
                             UserMapper userMapper,
                             PermissionCacheService cacheService) {
         this.deptMapper = deptMapper;
         this.roleDeptMapper = roleDeptMapper;
+        this.userRoleDeptMapper = userRoleDeptMapper;
         this.userMapper = userMapper;
         this.cacheService = cacheService;
     }
@@ -115,7 +120,8 @@ public class DeptAdminService {
         }
         if (req.status() != null) {
             DictEnum.requireValid(CommonStatus.class, req.status(), "status");
-            // Disabling silently shrinks every SCOPE_CUSTOM role that references
+            // Disabling silently shrinks every SCOPE_CUSTOM role — and every
+            // per-user role assignment with a custom scope — that references
             // this dept: findSubtreeIds filters status=1, so the dept's own rows
             // drop out of those roles' visible set with no signal anywhere (the
             // role-edit dept tree hides disabled depts, so the binding becomes
@@ -126,10 +132,13 @@ public class DeptAdminService {
             if (disabling && !force) {
                 long roles = countNonNull(roleDeptMapper.selectCount(
                         new QueryWrapper<RoleDeptEntity>().eq("mark", 1).eq("dept_id", id)));
-                if (roles > 0) {
+                long assignments = countNonNull(userRoleDeptMapper.countUsersByDeptId(
+                        id, RequestContext.tenantIdOrDefault()));
+                if (roles > 0 || assignments > 0) {
                     throw new BusinessException(ErrorCode.IN_USE,
-                            "Department is set as custom data scope by " + roles + " role(s)",
-                            java.util.Map.of("roles", roles));
+                            "Department is set as custom data scope by " + roles + " role(s) and "
+                                    + assignments + " user role assignment(s)",
+                            java.util.Map.of("roles", roles, "assignments", assignments));
                 }
             }
             d.setStatus(req.status());
@@ -151,20 +160,26 @@ public class DeptAdminService {
         long roles = countNonNull(roleDeptMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<RoleDeptEntity>()
                         .eq("mark", 1).eq("dept_id", id)));
-        if ((children > 0 || users > 0 || roles > 0) && !force) {
+        // Same for users whose role assignment names this dept as its own custom scope.
+        long assignments = countNonNull(userRoleDeptMapper.countUsersByDeptId(
+                id, RequestContext.tenantIdOrDefault()));
+        boolean inUse = children > 0 || users > 0 || roles > 0 || assignments > 0;
+        if (inUse && !force) {
             // IN_USE — caller may retry with force=true to cascade-clean the subtree.
             // detail map ships structured counts so the frontend can format an i18n message.
             StringBuilder sb = new StringBuilder("Department in use: ");
             boolean first = true;
             if (children > 0) { sb.append(children).append(" sub-department(s)"); first = false; }
             if (users > 0) { if (!first) sb.append(", "); sb.append(users).append(" user(s) assigned"); first = false; }
-            if (roles > 0) { if (!first) sb.append(", "); sb.append(roles).append(" role(s) referencing"); }
+            if (roles > 0) { if (!first) sb.append(", "); sb.append(roles).append(" role(s) referencing"); first = false; }
+            if (assignments > 0) { if (!first) sb.append(", "); sb.append(assignments).append(" user role assignment(s) referencing"); }
             throw new BusinessException(ErrorCode.IN_USE, sb.toString(),
-                    java.util.Map.of("children", children, "users", users, "roles", roles));
+                    java.util.Map.of("children", children, "users", users, "roles", roles,
+                            "assignments", assignments));
         }
-        if (force && (children > 0 || users > 0 || roles > 0)) {
+        if (inUse) {
             // Subtree force-delete: soft-delete all descendant depts, null user.dept_id
-            // for users in the subtree, and cascade role_dept references.
+            // for users in the subtree, and cascade role_dept / user_role_dept references.
             // ANY-STATUS subtree. This used to call findSubtreeIds, which filters
             // status=1 — but the IN_USE pre-check above counts children with no
             // status filter, so the two disagreed: a DISABLED child made the
@@ -185,6 +200,9 @@ public class DeptAdminService {
                             .set("dept_id", null).set("update_user", "system"));
             roleDeptMapper.update(null,
                     new UpdateWrapper<RoleDeptEntity>().in("dept_id", subtreeIds).eq("mark", 1)
+                            .set("mark", 0).set("update_user", "system"));
+            userRoleDeptMapper.update(null,
+                    new UpdateWrapper<UserRoleDeptEntity>().in("dept_id", subtreeIds).eq("mark", 1)
                             .set("mark", 0).set("update_user", "system"));
             deptMapper.update(null,
                     new UpdateWrapper<DeptEntity>().in("id", subtreeIds).eq("mark", 1)

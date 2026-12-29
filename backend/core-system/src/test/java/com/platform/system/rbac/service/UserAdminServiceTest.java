@@ -16,7 +16,10 @@ import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
 import com.platform.system.auth.service.InviteTokenService;
 import com.platform.system.rbac.dto.UserDto;
+import com.platform.system.rbac.entity.UserRoleDeptEntity;
 import com.platform.system.rbac.entity.UserRoleEntity;
+import com.platform.system.rbac.mapper.DeptMapper;
+import com.platform.system.rbac.mapper.UserRoleDeptMapper;
 import com.platform.system.rbac.mapper.UserRoleMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,10 +63,13 @@ class UserAdminServiceTest {
 
     @Mock UserMapper userMapper;
     @Mock UserRoleMapper userRoleMapper;
+    @Mock UserRoleDeptMapper userRoleDeptMapper;
+    @Mock DeptMapper deptMapper;
     @Mock com.platform.system.rbac.service.BuiltInRoleLookup roleLookup;
     @Mock PasswordEncoder encoder;
     @Mock PasswordPolicyService passwordPolicy;
     @Mock PermissionCacheService cacheService;
+    @Mock GrantCeiling ceiling;
     @Mock SessionTerminationService sessionTermination;
     @Mock NumberingService numberingService;
     // ObjectProvider mocks for the three OIDC-conditional beans + the mail
@@ -83,8 +89,8 @@ class UserAdminServiceTest {
         // mocks share the same erased type, so Mockito's constructor injection
         // can shuffle them between slots (the keycloak slot silently getting the
         // invite provider, etc.). Explicit args pin each provider to its slot.
-        service = new UserAdminService(userMapper, userRoleMapper, roleLookup, encoder,
-                passwordPolicy, cacheService, sessionTermination, numberingService,
+        service = new UserAdminService(userMapper, userRoleMapper, userRoleDeptMapper, deptMapper, roleLookup, encoder,
+                passwordPolicy, cacheService, ceiling, sessionTermination, numberingService,
                 keycloakProvider, inviteProvider, mailProvider, mailProps);
         RequestContext.set("acme", "tester", "tester", Locale.JAPAN, "trace-1");
         // Tests run as tenant=acme; pre-refactor stubs used the constant
@@ -121,6 +127,19 @@ class UserAdminServiceTest {
         u.setMark(1);
         u.setStatus(1);
         return u;
+    }
+
+    private UserEntity builtInAdmin() {
+        UserEntity u = user("u1", "demo-admin");
+        u.setTenantId("demo");
+        return u;
+    }
+
+    /** Assignments that inherit the role's default scope. */
+    private static List<UserDto.RoleAssignment> roles(String... roleIds) {
+        return java.util.Arrays.stream(roleIds)
+                .map(id -> new UserDto.RoleAssignment(id, null, null))
+                .toList();
     }
 
     @Test
@@ -206,7 +225,7 @@ class UserAdminServiceTest {
 
     @Test
     void delete_refusesBuiltInAdmin() {
-        when(userMapper.selectById("u1")).thenReturn(user("u1", "demo-admin"));
+        when(userMapper.selectById("u1")).thenReturn(builtInAdmin());
 
         assertThatThrownBy(() -> service.delete("u1"))
                 .isInstanceOf(BusinessException.class)
@@ -224,7 +243,7 @@ class UserAdminServiceTest {
 
     @Test
     void update_refusesBuiltInAdmin() {
-        when(userMapper.selectById("u1")).thenReturn(user("u1", "demo-admin"));
+        when(userMapper.selectById("u1")).thenReturn(builtInAdmin());
 
         assertThatThrownBy(() -> service.update("u1", new UserDto.UpdateRequest(
                 "admin-new@platform.local", "Local Admin", null, null)))
@@ -521,7 +540,7 @@ class UserAdminServiceTest {
 
     @Test
     void resetPassword_refusesProtectedAdmin() {
-        when(userMapper.selectById("u1")).thenReturn(user("u1", "demo-admin"));
+        when(userMapper.selectById("u1")).thenReturn(builtInAdmin());
 
         assertThatThrownBy(() -> service.resetPassword("u1"))
                 .isInstanceOf(BusinessException.class)
@@ -547,7 +566,7 @@ class UserAdminServiceTest {
         when(userMapper.selectById("u1")).thenReturn(user("u1", "alice"));
         when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(1);
 
-        assertThatThrownBy(() -> service.assignRoles("u1", List.of("some-other-role-id")))
+        assertThatThrownBy(() -> service.assignRoles("u1", roles("some-other-role-id")))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.user.adminProtected");
 
@@ -560,7 +579,7 @@ class UserAdminServiceTest {
         when(userMapper.selectById("u1")).thenReturn(user("u1", "alice"));
         when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
 
-        assertThatThrownBy(() -> service.assignRoles("u1", List.of(BuiltInRoles.SUPER_ADMIN_ID)))
+        assertThatThrownBy(() -> service.assignRoles("u1", roles(BuiltInRoles.SUPER_ADMIN_ID)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.user.superAdminSingleton");
 
@@ -572,7 +591,7 @@ class UserAdminServiceTest {
         when(userMapper.selectById("u1")).thenReturn(user("u1", "alice"));
         when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
 
-        service.assignRoles("u1", List.of("other-role"));
+        service.assignRoles("u1", roles("other-role"));
 
         verify(userRoleMapper).update(eq(null), any(UpdateWrapper.class)); // unlink-all step
         verify(userRoleMapper).insert(any(UserRoleEntity.class));
@@ -590,7 +609,7 @@ class UserAdminServiceTest {
         when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
         when(userRoleMapper.countLiveRoles(any(), eq("acme"))).thenReturn(1L);
 
-        assertThatThrownBy(() -> service.assignRoles("u1", List.of("live-role", "ghost-role")))
+        assertThatThrownBy(() -> service.assignRoles("u1", roles("live-role", "ghost-role")))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.user.roleNotFound");
 
@@ -614,7 +633,7 @@ class UserAdminServiceTest {
         when(userMapper.selectById("u1")).thenReturn(user("u1", "alice"));
         when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
 
-        service.assignRoles("u1", List.of("dup-role", "dup-role", "dup-role"));
+        service.assignRoles("u1", roles("dup-role", "dup-role", "dup-role"));
 
         ArgumentCaptor<UserRoleEntity> cap = ArgumentCaptor.forClass(UserRoleEntity.class);
         verify(userRoleMapper, times(1)).insert(cap.capture());
@@ -626,7 +645,7 @@ class UserAdminServiceTest {
         when(userMapper.selectById("u1")).thenReturn(user("u1", "alice"));
         when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
 
-        service.assignRoles("u1", java.util.Arrays.asList("real-role", null, "", "   "));
+        service.assignRoles("u1", roles("real-role", null, "", "   "));
 
         ArgumentCaptor<UserRoleEntity> cap = ArgumentCaptor.forClass(UserRoleEntity.class);
         verify(userRoleMapper, times(1)).insert(cap.capture());
@@ -642,7 +661,7 @@ class UserAdminServiceTest {
         when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
         when(userRoleMapper.countLiveRoles(any(), eq("acme"))).thenReturn(1L);
 
-        service.assignRoles("u1", List.of("dup-role", "dup-role"));
+        service.assignRoles("u1", roles("dup-role", "dup-role"));
 
         verify(userRoleMapper).insert(any(UserRoleEntity.class));
     }
@@ -652,7 +671,7 @@ class UserAdminServiceTest {
         when(userMapper.selectById("u1")).thenReturn(user("u1", "alice"));
         when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
 
-        service.assignRoles("u1", java.util.Arrays.asList(null, "", "  "));
+        service.assignRoles("u1", roles(null, "", "  "));
 
         verify(userRoleMapper).update(eq(null), any(UpdateWrapper.class));   // unlink-all still runs
         verify(userRoleMapper, never()).insert(any(UserRoleEntity.class));
@@ -664,23 +683,148 @@ class UserAdminServiceTest {
         when(userMapper.selectById("u1")).thenReturn(user("u1", "alice"));
         when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
 
-        service.assignRoles("u1", List.of());
+        service.assignRoles("u1", roles());
 
         verify(userRoleMapper).update(eq(null), any(UpdateWrapper.class));
         verify(userRoleMapper, never()).insert(any(UserRoleEntity.class));
     }
 
     @Test
-    void listRoleIds_returnsOnlyLiveTenantRoles() {
+    void listRoleAssignments_returnsOnlyLiveTenantRoles_withTheirScope() {
         // Must go through the JOIN-to-role query, not a bare user_role select:
         // a dangling link (soft-deleted or cross-tenant role) would otherwise
         // show up as a checked-but-unknown role in the assignment dialog.
         when(userMapper.selectById("u1")).thenReturn(user("u1", "alice"));
-        when(userRoleMapper.findActiveRoleIdsByUserId("u1", "acme")).thenReturn(List.of("r-live"));
+        UserRoleEntity inherited = new UserRoleEntity();
+        inherited.setRoleId("r-inherit");
+        UserRoleEntity custom = new UserRoleEntity();
+        custom.setRoleId("r-custom");
+        custom.setDataScope(5);
+        when(userRoleMapper.findActiveByUserId("u1", "acme")).thenReturn(List.of(inherited, custom));
+        UserRoleDeptEntity dept = new UserRoleDeptEntity();
+        dept.setRoleId("r-custom");
+        dept.setDeptId("d1");
+        when(userRoleDeptMapper.findActiveByUserId("u1", "acme")).thenReturn(List.of(dept));
 
-        assertThat(service.listRoleIds("u1")).containsExactly("r-live");
+        assertThat(service.listRoleAssignments("u1")).containsExactly(
+                new UserDto.RoleAssignment("r-inherit", null, List.of()),
+                new UserDto.RoleAssignment("r-custom", 5, List.of("d1")));
 
-        verify(userRoleMapper).findActiveRoleIdsByUserId("u1", "acme");
         verify(userRoleMapper, never()).selectList(any());
+    }
+
+    // ── per-assignment data scope ────────────────────────────────────────────
+
+    private void assignable() {
+        when(userMapper.selectById("u1")).thenReturn(user("u1", "alice"));
+        when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
+    }
+
+    @Test
+    void assignRoles_storesTheCustomScopeWithItsDedupedDepts() {
+        assignable();
+        when(deptMapper.selectCount(any())).thenReturn(2L);
+
+        service.assignRoles("u1", List.of(
+                new UserDto.RoleAssignment("manager", 5, java.util.Arrays.asList("dA", "dB", "dA", null, " "))));
+
+        ArgumentCaptor<UserRoleEntity> link = ArgumentCaptor.forClass(UserRoleEntity.class);
+        verify(userRoleMapper).insert(link.capture());
+        assertThat(link.getValue().getDataScope()).isEqualTo(5);
+
+        ArgumentCaptor<UserRoleDeptEntity> depts = ArgumentCaptor.forClass(UserRoleDeptEntity.class);
+        verify(userRoleDeptMapper, times(2)).insert(depts.capture());
+        assertThat(depts.getAllValues()).extracting(UserRoleDeptEntity::getDeptId).containsExactly("dA", "dB");
+        assertThat(depts.getAllValues()).allSatisfy(d -> {
+            assertThat(d.getUserId()).isEqualTo("u1");
+            assertThat(d.getRoleId()).isEqualTo("manager");
+        });
+        verify(cacheService).evictUser("u1");
+    }
+
+    @Test
+    void assignRoles_dropsDeptsLeftOverFromAScopeThatIsNotCustom() {
+        assignable();
+
+        service.assignRoles("u1", List.of(new UserDto.RoleAssignment("manager", 3, List.of("dA"))));
+
+        verify(userRoleDeptMapper, never()).insert(any(UserRoleDeptEntity.class));
+        verify(deptMapper, never()).selectCount(any());
+    }
+
+    @Test
+    void assignRoles_clearsThePreviousCustomDepts() {
+        assignable();
+
+        service.assignRoles("u1", roles("manager"));
+
+        ArgumentCaptor<UpdateWrapper<UserRoleDeptEntity>> cap = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(userRoleDeptMapper).update(eq(null), cap.capture());
+        assertThat(cap.getValue().getSqlSet()).contains("mark=");
+    }
+
+    @Test
+    void assignRoles_refusesAnInvalidScope_beforeWritingAnything() {
+        assignable();
+
+        // CUSTOM with nothing selected — would silently mean "sees nothing".
+        assertThatThrownBy(() -> service.assignRoles("u1",
+                List.of(new UserDto.RoleAssignment("manager", 5, List.of()))))
+                .hasMessageContaining("error.user.scopeDeptRequired");
+        // Unknown scope code.
+        assertThatThrownBy(() -> service.assignRoles("u1",
+                List.of(new UserDto.RoleAssignment("manager", 99, null))))
+                .hasMessageContaining("dataScope");
+        // Deleted / other-tenant department.
+        when(deptMapper.selectCount(any())).thenReturn(1L);
+        assertThatThrownBy(() -> service.assignRoles("u1",
+                List.of(new UserDto.RoleAssignment("manager", 5, List.of("live", "ghost")))))
+                .hasMessageContaining("error.user.scopeDeptNotFound");
+
+        verify(userRoleMapper, never()).update(any(), any(UpdateWrapper.class));
+        verify(userRoleMapper, never()).insert(any(UserRoleEntity.class));
+        verify(userRoleDeptMapper, never()).insert(any(UserRoleDeptEntity.class));
+    }
+
+    @Test
+    void aUserWhoMerelySharesTheBuiltInName_inAnotherTenant_isOrdinary() {
+        UserEntity u = user("u1", "demo-admin");
+        u.setTenantId("acme");
+        when(userMapper.selectById("u1")).thenReturn(u);
+        when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
+
+        service.changeDept("u1", "d1");
+
+        verify(userMapper).updateById(u);
+        assertThat(service.get("u1").builtin()).isFalse();
+    }
+
+    @Test
+    void assignRoles_checksTheCeilingOnlyForWhatChanges() {
+        when(userMapper.selectById("u1")).thenReturn(user("u1", "someone"));
+        when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
+        UserRoleEntity held = new UserRoleEntity();
+        held.setRoleId("held");
+        when(userRoleMapper.findActiveByUserId("u1", "acme")).thenReturn(List.of(held));
+
+        service.assignRoles("u1", roles("held", "added"));
+
+        // "held" may well exceed the caller; re-saving it unchanged grants nothing.
+        verify(ceiling).assertCanAssign(any(), org.mockito.ArgumentMatchers.argThat(a -> a.roleId().equals("added")));
+        verify(ceiling, never()).assertCanAssign(any(), org.mockito.ArgumentMatchers.argThat(a -> a.roleId().equals("held")));
+    }
+
+    @Test
+    void assignRoles_beyondTheCeiling_writesNothing() {
+        when(userMapper.selectById("u1")).thenReturn(user("u1", "someone"));
+        when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
+        org.mockito.Mockito.doThrow(new BusinessException(ErrorCode.FORBIDDEN, "error.grant.beyondOwn"))
+                .when(ceiling).assertCanAssign(any(), any());
+
+        assertThatThrownBy(() -> service.assignRoles("u1", roles("stronger")))
+                .isInstanceOf(BusinessException.class).hasMessage("error.grant.beyondOwn");
+
+        verify(userRoleMapper, never()).update(any(), any());
+        verify(userRoleMapper, never()).insert(any(UserRoleEntity.class));
     }
 }

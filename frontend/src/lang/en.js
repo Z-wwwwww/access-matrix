@@ -37,12 +37,21 @@ export default {
       emailRequired: 'An email is required for invite provisioning',
       superAdminSingleton: 'The Super Administrator role is reserved for the tenant owner and cannot be granted to another user',
       roleNotFound: 'One or more selected roles no longer exist in this tenant — reload the page and try again',
+      scopeDeptRequired: 'A custom data scope needs at least one department',
+      scopeDeptNotFound: 'One or more selected departments no longer exist — reload the page and try again',
       adminProtected: 'This administrator account is protected — no other user can edit, suspend, delete, or force-logout it; the administrator edits their own details on the Profile page',
       noKeycloakLink: 'This user has no linked Keycloak account; the password cannot be reset',
       selfManagementForbidden: 'You cannot manage your own account here — edit your details on the Profile page'
     },
     role: {
-      superPermissionReserved: 'The tenant-wide super permission is reserved for the built-in Super Administrator role and cannot be assigned to a custom role'
+      superPermissionReserved: 'The tenant-wide super permission is reserved for the built-in Super Administrator role and cannot be assigned to a custom role',
+      ownRoleForbidden: 'You cannot change or delete a role you hold yourself — ask another administrator'
+    },
+    grant: {
+      beyondOwn: 'You cannot grant more than you have: only permissions you hold yourself, and no wider data scope than your own'
+    },
+    dataScope: {
+      outOfScope: 'This record is outside the data scope you may perform this action on'
     },
     auth: {
       sessionTerminated: 'Your session was ended by an administrator. Please sign in again.',
@@ -782,7 +791,13 @@ export default {
         updateFailed: 'Update failed',
         createFailed: 'Create failed',
         assignRolesFailed: 'Role assignment failed',
-        loadRolesFailed: "Could not load this user's current roles — saving is blocked so they aren't revoked. Close and reopen to retry."
+        loadRolesFailed: "Could not load this user's current roles — saving is blocked so they aren't revoked. Close and reopen to retry.",
+        scopeDeptRequired: 'Role "{role}" uses a custom scope — select at least one department'
+      },
+      scope: {
+        title: 'Data scope per role',
+        hint: 'Applies to this user only. Roles left on the default follow the scope set on the role.',
+        inherit: 'Role default ({scope})'
       }
     },
     resetPassword: {
@@ -840,6 +855,7 @@ export default {
       titleEdit: 'Edit role',
       titleCreate: 'New role',
       lockedHint: 'The built-in role is read-only. Changing name, data scope, or permission/menu/department assignments can cause auth loops or permission drift.',
+      ownRoleHint: 'You hold this role yourself, so it is view-only. Ask another administrator to change it.',
       tab: {
         permissions: 'Permissions',
         menus: 'Menus',
@@ -848,7 +864,7 @@ export default {
       label: {
         name: 'Name',
         description: 'Description',
-        dataScope: 'Data scope',
+        dataScope: 'Default data scope',
         status: 'Status'
       },
       option: {
@@ -873,6 +889,7 @@ export default {
         impliedTag: '(included)',
         impliedTooltip: 'Automatically included via a selected parent department. To remove, uncheck the parent.'
       },
+      dataScopeHint: 'Can be overridden for a single user when the role is assigned.',
       invalidDepts: {
         title: 'Stale department bindings',
         hint: 'These bound departments are no longer in the tree (disabled or deleted), so they grant no visibility and cannot be edited below. Remove them and save.',
@@ -880,7 +897,8 @@ export default {
         remove: 'Remove'
       },
       tooltip: {
-        locked: 'Built-in role is not editable'
+        locked: 'Built-in role is not editable',
+        notHeld: 'You do not hold this permission, so you cannot grant it'
       }
     }
   },
@@ -909,8 +927,8 @@ export default {
     confirm: {
       deleteTitle: 'Delete department',
       deleteMessage: 'Delete "{name}"?',
-      disableInUseMessage: '{roles} role(s) use this department as their custom data scope. Once disabled, those roles will no longer see this department’s data (still-enabled sub-departments are unaffected). Disable anyway?',
-      inUseMessage: 'This department has {children} sub-department(s), {users} member(s), and {roles} role(s) referencing it (in their SCOPE_CUSTOM data range).\n\nForce delete will soft-delete this department and the entire subtree, clear affected users\'\' department assignment, and remove the department from the referencing roles\'\' custom data scope. Continue?'
+      disableInUseMessage: '{roles} role(s) and the role assignments of {assignments} user(s) use this department as their custom data scope. Once disabled, they will no longer see this department’s data (still-enabled sub-departments are unaffected). Disable anyway?',
+      inUseMessage: 'This department has {children} sub-department(s), {users} member(s), {roles} role(s) referencing it (in their SCOPE_CUSTOM data range), and {assignments} user(s) individually scoped to it.\n\nForce delete will soft-delete this department and the entire subtree, clear affected users\'\' department assignment, and remove the department from the custom data scope of the referencing roles and users. Continue?'
     },
     edit: {
       titleEdit: 'Edit department',

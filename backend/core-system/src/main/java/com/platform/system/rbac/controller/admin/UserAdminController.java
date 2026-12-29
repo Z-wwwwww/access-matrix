@@ -64,8 +64,8 @@ public class UserAdminController {
 
     @GetMapping("/{id}/roles")
     @RequiresPermission(SystemPermissions.USER_READ)
-    public JsonResult<List<String>> roles(@PathVariable String id) {
-        return JsonResult.ok(service.listRoleIds(id));
+    public JsonResult<List<UserDto.RoleAssignment>> roles(@PathVariable String id) {
+        return JsonResult.ok(service.listRoleAssignments(id));
     }
 
     @PutMapping("/{id}/roles")
@@ -73,7 +73,7 @@ public class UserAdminController {
     @OpLog(module = "system", action = "user.assignRoles", targetType = "user")
     public JsonResult<Void> assignRoles(@PathVariable String id,
                                         @Valid @RequestBody UserDto.AssignRolesRequest req) {
-        service.assignRoles(id, req.roleIds());
+        service.assignRoles(id, req.assignments());
         return JsonResult.ok();
     }
 

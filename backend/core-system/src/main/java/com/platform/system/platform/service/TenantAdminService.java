@@ -125,6 +125,7 @@ public class TenantAdminService {
      * after the Keycloak realm.
      */
     static final List<String> TENANT_PURGE_TABLES = List.of(
+            "core_rbac_user_role_dept",
             "core_rbac_role_dept",
             "core_rbac_role_menu",
             "core_rbac_role_permission",

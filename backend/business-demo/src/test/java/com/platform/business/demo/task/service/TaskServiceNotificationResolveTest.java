@@ -63,7 +63,7 @@ class TaskServiceNotificationResolveTest {
     void setUp() {
         RequestContext.set("demo", ME, "tester", Locale.JAPAN, "trace-1");
         service = new TaskService(taskMapper, dataScopeResolver, publisher, dictQueryService, events);
-        when(dataScopeResolver.currentDecision()).thenReturn(DataScopeDecision.unrestricted(ME));
+        when(dataScopeResolver.decisionFor(anyString())).thenReturn(DataScopeDecision.unrestricted(ME));
         when(taskMapper.updateById(any(TaskEntity.class))).thenReturn(1);
         when(dictQueryService.isValidValue(anyString(), any())).thenReturn(true);
         when(dictQueryService.isSelectableValue(anyString(), any())).thenReturn(true);

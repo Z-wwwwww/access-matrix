@@ -22,7 +22,7 @@
 | ORM | MyBatis-Plus 3.5.16 |
 | DB | PostgreSQL |
 | Migration | Flyway 11 (`repair-on-migrate` via a `FlywayMigrationStrategy` bean) |
-| Cache | Caffeine (L1); Redis (refresh token / lockout / force-logout state) |
+| Cache | Caffeine (in-process), invalidated on every instance through `CacheInvalidator` (after commit + Redis pub/sub) — never evict a cache directly; Redis (refresh token / lockout / force-logout state) |
 | Auth | JWT (HS256) + HttpOnly Cookie refresh token |
 | Password | BCrypt (cost = 12) |
 | Rate limit | bucket4j |
@@ -74,9 +74,9 @@ core-system/src/main/java/com/platform/system/
                   PermissionAdminController / OpLogQueryController
       MeMenuController / MePermissionController / ScopeMeController / DeptController
     service/      RoleAdminService / UserAdminService / MenuQueryService / DeptAdminService
-                  PermissionQueryService / PermissionCacheService / DataScopeQueryService / OpLogService
+                  PermissionQueryService / PermissionCacheService / DataScopeQueryService / GrantCeiling / OpLogService
     mapper/       RoleMapper / PermissionMapper / MenuMapper / DeptMapper
-                  UserRoleMapper / RolePermissionMapper / RoleMenuMapper / RoleDeptMapper
+                  UserRoleMapper / UserRoleDeptMapper / RolePermissionMapper / RoleMenuMapper / RoleDeptMapper
     entity/       RoleEntity / PermissionEntity / MenuEntity / DeptEntity / link-table entities / OpLogEntity
     dto/          RoleDto / UserDto / MenuNode / DeptNode / DeptAdminDto / OpLogQuery, etc.
 ```
@@ -109,7 +109,7 @@ core-infrastructure/src/main/java/com/platform/core/infrastructure/
     AuthRateLimitFilter / SecurityConfig
     rbac/
       PermissionAspect / PermissionResolver / UserPermissionsLookup
-      DataScopeAspect / DataScopeContext / DataScopeResolver / DataScopeHelper / DataScopeDecision / UserDataScopeLookup
+      DataScopeAspect / DataScopeContext / DataScopeResolver / DataScopeHelper / DataScopeGrants / DataScopeDecision / UserDataScopeLookup
   audit/
     OpLogAspect / OpLogRecord / OpLogSink
   web/
@@ -172,7 +172,7 @@ core-bootstrap/
 11. **NEVER modify an already-shipped `V*__*.sql`** — adding/changing columns means creating `V{N+1}__*.sql`. `FlywayRepairConfig` tolerates checksum drift, but schema-history readability still relies on append-only.
 12. **NO state change outside a `@Service`** — controllers/aspects/utilities must not write business tables directly. Mutations live in a service so audit + domain-event emission have exactly one seam (and so an AI actor can later be plugged in there). See "Domain events & state-change conventions".
 13. **NO mutated current-value-only column for revenue-relevant fields** (price / status / availability) — keep an append-only history (change events or history rows). This data is non-back-fillable and is the substrate for future AI / revenue management.
-14. **NO data-scoped get/update/delete-by-id without a row-level visibility gate** — `selectById` is tenant-scoped (interceptor) but **NOT** data-scoped, so a DEPT/SELF-scoped caller can otherwise read or mutate any row in the tenant by guessing its id (broken object-level authorization / IDOR). On any entity that participates in data scope (`@DataScope` lists, `dept_id`/`create_user` columns), every by-id `get`/`update`/`delete` must gate the fetched row through `DataScopeHelper.isVisible(dataScopeResolver.currentDecision(), row.deptId, row.createUser)` and throw `NOT_FOUND` (not `FORBIDDEN`, so the id's existence isn't revealed) when it returns false. Scoping the list query alone is not enough. (Pattern: `TaskService.loadVisibleOr404`.)
+14. **NO data-scoped get/update/delete-by-id without a row-level visibility gate** — `selectById` is tenant-scoped (interceptor) but **NOT** data-scoped, so a DEPT/SELF-scoped caller can otherwise read or mutate any row in the tenant by guessing its id (broken object-level authorization / IDOR). On any entity that participates in data scope (`@DataScope` lists, `dept_id`/`create_user` columns), every by-id `get`/`update`/`delete` must gate the fetched row through `DataScopeHelper.isVisible(dataScopeResolver.decisionFor(<the endpoint's own permission>), row.deptId, row.createUser)` and throw `NOT_FOUND` (not `FORBIDDEN`, so the id's existence isn't revealed) when the caller can't read the row; a row they can read but not act on is `FORBIDDEN`. Scoping the list query alone is not enough. (Pattern: `TaskService.loadVisibleOr404`.)
 
 ## Business code recipe — adding a new table / endpoint
 
@@ -337,33 +337,43 @@ Five presets:
 | 2 | DEPT_AND_SUB | `dept_id IN (current dept subtree)` |
 | 3 | DEPT | `dept_id = current dept` |
 | 4 | SELF | `create_user = current user` |
-| 5 | CUSTOM | `dept_id IN (role-specified dept subtrees)` |
+| 5 | CUSTOM | `dept_id IN (specified dept subtrees)` |
+
+**Where a scope comes from**: the role carries the default (`core_rbac_role.data_scope`, CUSTOM depts in `core_rbac_role_dept`); assigning the role to a user may override it for that user (`core_rbac_user_role.data_scope`, `NULL` = inherit; CUSTOM depts in `core_rbac_user_role_dept`).
+
+**A scope belongs to a permission, not to the user**: `decisionFor(permission)` unions only the roles that carry that permission, so a read-everything role never widens what another role may delete. Always pass the same constant the endpoint declares in `@RequiresPermission`. There is deliberately no "current scope" without a permission; `currentGrants().overall()` exists for display only — never filter or gate with it.
 
 **How to use**:
 1. Business table carries a `dept_id` column and/or a `create_user` column.
 2. Annotate the Mapper method with `@DataScope` (the annotation itself is informational).
 3. In the Service:
    ```java
-   DataScopeDecision dec = dataScopeResolver.currentDecision();
+   DataScopeDecision dec = dataScopeResolver.decisionFor(FooPermissions.FOO_READ);
    LambdaQueryWrapper<Foo> w = new LambdaQueryWrapper<>();
    DataScopeHelper.apply(w, dec, Foo::getDeptId, Foo::getCreateUser);
    return mapper.selectPage(page, w);
    ```
-4. `DataScopeAspect` verifies, prior to the Mapper call, that this request invoked `apply()` — **if not, throw 500 in dev/test and log a WARN in prod**.
+4. `DataScopeAspect` verifies, prior to the Mapper call, that this request invoked `apply()` — **if not, the request is refused (500) in every environment, prod included**.
 
 **Single-object endpoints (get / update / delete by id) — Hard Rule 14**: `apply()` only scopes *list* queries. By-id endpoints fetch with `selectById`, which the tenant interceptor scopes by `tenant_id` but **not** by data scope. Gate the fetched row explicitly, or a DEPT/SELF-scoped caller reads/mutates any row in the tenant by id (IDOR):
    ```java
-   private Foo loadVisibleOr404(String id) {
+   private Foo loadVisibleOr404(String id, String permission) {
        Foo f = mapper.selectById(id);
-       if (f == null || f.getMark() == null || f.getMark() != 1
-               || !DataScopeHelper.isVisible(dataScopeResolver.currentDecision(),
-                       f.getDeptId(), f.getCreateUser())) {
-           throw new BusinessException(ErrorCode.NOT_FOUND, "Foo not found: " + id);
+       if (f != null && f.getMark() != null && f.getMark() == 1) {
+           if (inScope(f, permission)) return f;
+           if (inScope(f, FooPermissions.FOO_READ)) {   // on their screen already — say why
+               throw new BusinessException(ErrorCode.FORBIDDEN, "error.dataScope.outOfScope");
+           }
        }
-       return f;
+       throw new BusinessException(ErrorCode.NOT_FOUND, "Foo not found: " + id);
+   }
+
+   private boolean inScope(Foo f, String permission) {
+       return DataScopeHelper.isVisible(dataScopeResolver.decisionFor(permission),
+               f.getDeptId(), f.getCreateUser());
    }
    ```
-   Call it from `get`/`update`/`delete` instead of a bare `selectById`. Throw `NOT_FOUND` (not `FORBIDDEN`) so an out-of-scope id is indistinguishable from a missing one.
+   Call it from `get`/`update`/`delete` with that endpoint's permission instead of a bare `selectById`. A row the caller cannot read is `NOT_FOUND` (not `FORBIDDEN`), so its id is indistinguishable from a missing one.
 
 See: `DataScopeHelper` (`apply` for lists, `isVisible` for single objects) / `DataScopeContext` / `DataScopeAspect`. Reference: `TaskService.loadVisibleOr404`.
 

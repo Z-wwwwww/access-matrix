@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.Collection;
 import java.util.List;
 
 @Mapper
@@ -38,4 +39,18 @@ public interface RoleMapper extends BaseMapper<RoleEntity> {
             """)
     List<RoleEntity> findRolesByUserId(@Param("userId") String userId,
                                        @Param("tenantId") String tenantId);
+
+    /** Row-lock these roles until the transaction ends (in id order, so two callers cannot deadlock). */
+    @Select("""
+            <script>
+            SELECT id FROM core_rbac_role
+             WHERE tenant_id = #{tenantId}
+               AND id IN
+               <foreach item="id" collection="roleIds" open="(" separator="," close=")">#{id}</foreach>
+             ORDER BY id
+               FOR UPDATE
+            </script>
+            """)
+    List<String> lockForGrant(@Param("roleIds") Collection<String> roleIds,
+                              @Param("tenantId") String tenantId);
 }

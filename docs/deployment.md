@@ -436,8 +436,12 @@ readinessProbe:
 
 ### 10.2 RBAC 缓存"中毒"，改了角色用户还是看老权限
 
-- 临时：`DEL access_matrix:user:permissions:*` （Redis CLI）
-- 根因：检查改角色 endpoint 是不是漏调 `cacheService.evictRole(...)`
+权限缓存在每个后端实例的内存里（不在 Redis），改动通过 Redis 频道 `core:cache:invalidate` 通知其他实例。
+
+- 临时：等 5 分钟缓存过期，或重启仍显示旧权限的那个实例
+- 检查各实例是否都连着**同一个** Redis：`redis-cli PUBSUB NUMSUB core:cache:invalidate` 的数字应等于实例数
+- 日志里有 `Cache invalidation not broadcast` → 发通知时 Redis 不可用
+- 都正常 → 检查改角色的 endpoint 是不是漏调 `cacheService.evictRole(...)`
 
 ### 10.3 多租户串了数据
 

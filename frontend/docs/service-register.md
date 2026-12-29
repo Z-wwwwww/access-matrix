@@ -22,12 +22,12 @@
 |------|------|------|------|------|
 | request | src/services/request.js | Axios 实例（拦截器、Bearer token、X-Tenant-Id、错误统一处理）—— 任何业务文件不绕过 | AI | 2026-04-08 |
 | auth | src/services/auth.js | 認証 API (login / refresh / logout / userInfo) | AI | 2026-04-08 |
-| user | src/services/user.js | ユーザー管理 CRUD（list/get/add/update/delete）+ ロール割当・部署変更・ステータス変更・強制ログアウト・パスワードリセット・ロック解除 | AI | 2026-05-21 |
+| user | src/services/user.js | ユーザー管理 CRUD（list/get/add/update/delete）+ ロール割当（ロールごとのデータ範囲上書き込み）・部署変更・ステータス変更・強制ログアウト・パスワードリセット・ロック解除 | AI | 2026-05-21 |
 | role | src/services/role.js | ロール CRUD + 権限/メニュー/部署バインディング | AI | 2026-05-21 |
 | permission | src/services/permission.js | 権限 CRUD + モジュール別取得 | AI | 2026-05-21 |
 | menu | src/services/menu.js | メニュー CRUD + tree 取得 + `/menu/me`（自分のメニューツリー） | AI | 2026-05-21 |
 | dept | src/services/dept.js | 部署 CRUD + tree 取得 | AI | 2026-05-21 |
-| scope | src/services/scope.js | データ範囲（`/scope/me` で現在ユーザーの decision） | AI | 2026-05-21 |
+| scope | src/services/scope.js | データ範囲（`/scope/me`、`?permission=` で権限ごとの decision） | AI | 2026-05-21 |
 | oplog | src/services/oplog.js | 操作ログ 一覧・詳細 | AI | 2026-05-21 |
 | notification | src/services/notification.js | 站内通知：未読数 / 一覧 / 既読 / 全既読 + SSE ticket（即時赤ドット。stream は EventSource で `useNotificationStream` が接続） | AI | 2026-06-02 |
 | job | src/services/job.js | 定時タスク管理：一覧 + 実行ログ + cron 設定変更 / 起停 / 即時実行（作成・削除なし — ジョブはコード定義） | AI | 2026-06-03 |

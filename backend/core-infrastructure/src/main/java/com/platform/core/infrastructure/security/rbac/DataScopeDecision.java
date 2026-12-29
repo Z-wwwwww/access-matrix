@@ -3,7 +3,8 @@ package com.platform.core.infrastructure.security.rbac;
 import java.util.Set;
 
 /**
- * Result of resolving a user's data-scope at request time.
+ * Result of resolving a user's data-scope at request time, for one permission
+ * (see {@link DataScopeGrants#decisionFor}).
  *
  * <p>Semantics — the helper that consumes this decision must satisfy:
  * <ul>
@@ -17,8 +18,8 @@ import java.util.Set;
  *       returns an empty result instead of silently revealing rows.</li>
  * </ul>
  *
- * <p>Decision is computed once per request and may be Caffeine-cached
- * per (tenantId, userId) — see {@code DataScopeQueryService}.
+ * <p>Derived in memory from the user's {@link DataScopeGrants}, which is what
+ * gets Caffeine-cached — see {@code DataScopeQueryService}.
  */
 public record DataScopeDecision(
         boolean unrestricted,

@@ -37,12 +37,21 @@ export default {
       emailRequired: '邀请邮件方式需要填写邮箱',
       superAdminSingleton: '超级管理员角色为租户所有者保留，不能授予其他用户',
       roleNotFound: '所选角色中有的已不存在于本租户，请刷新页面后重试',
+      scopeDeptRequired: '自定义数据范围至少要选择一个部门',
+      scopeDeptNotFound: '所选部门中有的已不存在，请刷新页面后重试',
       adminProtected: '该管理员账号受保护，其他用户不能修改、停用、删除或强制登出；管理员本人可在「个人资料」页修改自己的信息',
       noKeycloakLink: '该用户未关联 Keycloak 账号，无法重置密码',
       selfManagementForbidden: '不能在此管理自己的账号，请在「个人资料」页修改自己的信息'
     },
     role: {
-      superPermissionReserved: '租户级超级权限为内置超级管理员角色保留，不能分配给自定义角色'
+      superPermissionReserved: '租户级超级权限为内置超级管理员角色保留，不能分配给自定义角色',
+      ownRoleForbidden: '不能修改或删除自己持有的角色，请让其他管理员操作'
+    },
+    grant: {
+      beyondOwn: '不能授予超出自己的权限或数据范围：只能分配你自己拥有的权限，数据范围也不能比你的更大'
+    },
+    dataScope: {
+      outOfScope: '该数据不在您可执行此操作的数据范围内'
     },
     auth: {
       sessionTerminated: '会话已被管理员终止，请重新登录',
@@ -782,7 +791,13 @@ export default {
         updateFailed: '更新失败',
         createFailed: '创建失败',
         assignRolesFailed: '角色分配失败',
-        loadRolesFailed: '未能读取该用户当前的角色，为避免被回收已阻止保存。请关闭后重新打开重试。'
+        loadRolesFailed: '未能读取该用户当前的角色，为避免被回收已阻止保存。请关闭后重新打开重试。',
+        scopeDeptRequired: '角色「{role}」选择了自定义范围，请至少勾选一个部门'
+      },
+      scope: {
+        title: '各角色的数据范围',
+        hint: '只影响该用户。不单独指定时，沿用角色上设置的默认范围。',
+        inherit: '沿用角色默认（{scope}）'
       }
     },
     resetPassword: {
@@ -840,6 +855,7 @@ export default {
       titleEdit: '编辑角色',
       titleCreate: '新增角色',
       lockedHint: '内置角色为只读。修改名称、数据范围或权限/菜单/部门分配可能引起认证循环或权限漂移。',
+      ownRoleHint: '这是你自己持有的角色，只能查看。需要调整时请让其他管理员操作。',
       tab: {
         permissions: '权限',
         menus: '菜单',
@@ -848,7 +864,7 @@ export default {
       label: {
         name: '名称',
         description: '说明',
-        dataScope: '数据范围',
+        dataScope: '默认数据范围',
         status: '状态'
       },
       option: {
@@ -873,6 +889,7 @@ export default {
         impliedTag: '（包含）',
         impliedTooltip: '勾选父部门时自动包含。若需移除，请先取消上级勾选。'
       },
+      dataScopeHint: '分配给用户时，可以为该用户单独指定。',
       invalidDepts: {
         title: '已失效的部门绑定',
         hint: '以下部门已被停用或删除，不再赋予任何数据可见性，且无法在下方树中编辑。建议移除后保存。',
@@ -880,7 +897,8 @@ export default {
         remove: '移除'
       },
       tooltip: {
-        locked: '内置角色不可编辑'
+        locked: '内置角色不可编辑',
+        notHeld: '你没有这个权限，不能授予给角色'
       }
     }
   },
@@ -909,8 +927,8 @@ export default {
     confirm: {
       deleteTitle: '删除部门',
       deleteMessage: '删除「{name}」吗？',
-      disableInUseMessage: '有 {roles} 个角色把该部门设为自定义数据范围。停用后，这些角色将看不到该部门的数据（仍启用的子部门不受影响）。仍要停用吗？',
-      inUseMessage: '该部门有：子部门 {children} 个、所属用户 {users} 个、角色引用 {roles} 个（含其 SCOPE_CUSTOM 范围）。\n\n强制删除将级联软删该部门及所有子部门，所属用户的部门设置会被清空，相关角色的自定义数据范围中也会移除该部门。是否继续？'
+      disableInUseMessage: '有 {roles} 个角色、{assignments} 个用户的角色分配把该部门设为自定义数据范围。停用后，他们将看不到该部门的数据（仍启用的子部门不受影响）。仍要停用吗？',
+      inUseMessage: '该部门有：子部门 {children} 个、所属用户 {users} 个、角色引用 {roles} 个（含其 SCOPE_CUSTOM 范围）、单独指定了该部门范围的用户 {assignments} 个。\n\n强制删除将级联软删该部门及所有子部门，所属用户的部门设置会被清空，相关角色和用户的自定义数据范围中也会移除该部门。是否继续？'
     },
     edit: {
       titleEdit: '编辑部门',

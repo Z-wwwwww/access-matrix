@@ -174,9 +174,10 @@ async function save() {
       // 含まれている。確認の上 force=true で再送信（削除と同じハンドシェイク）。
       if (r.data.code === 703) {
         const roles = r.data.data?.roles ?? 0
+        const assignments = r.data.data?.assignments ?? 0
         const forceOk = await confirm({
           title: t('common.confirm.forceTitle'),
-          message: t('dept.confirm.disableInUseMessage', { roles }),
+          message: t('dept.confirm.disableInUseMessage', { roles, assignments }),
           variant: 'destructive',
           confirmText: t('common.button.confirm')
         })
@@ -218,14 +219,15 @@ async function handleDelete(row) {
       fetchData()
       return
     }
-    // IN_USE (703) — backend が利用中を検出。data.children / data.users / data.roles で件数を i18n 整形。
+    // IN_USE (703) — backend が利用中を検出。data.children / data.users / data.roles / data.assignments で件数を i18n 整形。
     if (r.data.code === 703) {
       const children = r.data.data?.children ?? 0
       const users = r.data.data?.users ?? 0
       const roles = r.data.data?.roles ?? 0
+      const assignments = r.data.data?.assignments ?? 0
       const forceOk = await confirm({
         title: t('common.confirm.forceTitle'),
-        message: t('dept.confirm.inUseMessage', { children, users, roles }),
+        message: t('dept.confirm.inUseMessage', { children, users, roles, assignments }),
         variant: 'destructive',
         confirmText: t('common.button.forceDelete')
       })

@@ -25,14 +25,14 @@ export function deleteUserApi(id) {
   return request.delete('/admin/user/' + id)
 }
 
-/** 該当ユーザーが保持しているロール ID 一覧 */
+/** 該当ユーザーのロール割当て一覧 [{ roleId, dataScope, deptIds }]（dataScope=null はロール既定に従う） */
 export function getUserRolesApi(id) {
   return request.get('/admin/user/' + id + '/roles')
 }
 
 /** ユーザーへロールを再割り当て（全置換） */
-export function assignUserRolesApi(id, roleIds) {
-  return request.put('/admin/user/' + id + '/roles', { roleIds })
+export function assignUserRolesApi(id, assignments) {
+  return request.put('/admin/user/' + id + '/roles', { assignments })
 }
 
 /** 部署変更 */

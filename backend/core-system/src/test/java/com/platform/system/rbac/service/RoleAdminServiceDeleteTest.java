@@ -16,6 +16,7 @@ import com.platform.system.rbac.mapper.RoleDeptMapper;
 import com.platform.system.rbac.mapper.RoleMapper;
 import com.platform.system.rbac.mapper.RoleMenuMapper;
 import com.platform.system.rbac.mapper.RolePermissionMapper;
+import com.platform.system.rbac.mapper.UserRoleDeptMapper;
 import com.platform.system.rbac.mapper.UserRoleMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,10 +58,12 @@ class RoleAdminServiceDeleteTest {
     @Mock RoleMenuMapper roleMenuMapper;
     @Mock RoleDeptMapper roleDeptMapper;
     @Mock UserRoleMapper userRoleMapper;
+    @Mock UserRoleDeptMapper userRoleDeptMapper;
     @Mock PermissionMapper permissionMapper;
     @Mock MenuMapper menuMapper;
     @Mock DeptMapper deptMapper;
     @Mock PermissionCacheService cacheService;
+    @Mock GrantCeiling ceiling;
 
     @InjectMocks RoleAdminService service;
 
@@ -119,10 +122,11 @@ class RoleAdminServiceDeleteTest {
         assertThat(roleCap.getValue().getSqlSet()).contains("mark=");
         assertThat(roleCap.getValue().getParamNameValuePairs().values()).contains(0);
 
-        // Cascade: role_permission / role_menu / role_dept all soft-deleted.
+        // Cascade: role_permission / role_menu / role_dept / user_role_dept all soft-deleted.
         verify(rolePermissionMapper).update(eq(null), any(UpdateWrapper.class));
         verify(roleMenuMapper).update(eq(null), any(UpdateWrapper.class));
         verify(roleDeptMapper).update(eq(null), any(UpdateWrapper.class));
+        verify(userRoleDeptMapper).update(eq(null), any(UpdateWrapper.class));
 
         // Cache evicted, user_role cleaned even when no users (idempotent, cheap).
         verify(cacheService).evictRole("r1");

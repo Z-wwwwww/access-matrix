@@ -1,5 +1,6 @@
 package com.platform.system.rbac.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -96,7 +97,20 @@ public final class UserDto {
             // delete actions; the backend enforces the same on every path.
             boolean superAdmin) {}
 
-    public record AssignRolesRequest(@NotNull List<String> roleIds) {}
+    /**
+     * One role held by a user, plus the rows that role applies to for this user.
+     *
+     * @param dataScope {@code data_scope} dict code; null = inherit the role's default
+     * @param deptIds   departments of a CUSTOM scope (each includes its subtree);
+     *                  ignored for every other scope
+     */
+    public record RoleAssignment(
+            @Size(max = ULID_LEN) String roleId,
+            Integer dataScope,
+            List<@Size(max = ULID_LEN) String> deptIds) {}
+
+    /** Complete new set of the user's roles — replaces the current one. */
+    public record AssignRolesRequest(@NotNull List<@Valid RoleAssignment> assignments) {}
 
     /**
      * One-time response of the admin password reset: the generated temporary

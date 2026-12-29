@@ -19,6 +19,7 @@ import com.platform.system.rbac.entity.RoleEntity;
 import com.platform.system.rbac.entity.RoleMenuEntity;
 import com.platform.system.rbac.entity.RolePermissionEntity;
 import com.platform.system.rbac.entity.RoleDeptEntity;
+import com.platform.system.rbac.entity.UserRoleDeptEntity;
 import com.platform.system.rbac.entity.UserRoleEntity;
 import com.platform.system.rbac.mapper.DeptMapper;
 import com.platform.system.rbac.mapper.MenuMapper;
@@ -27,6 +28,7 @@ import com.platform.system.rbac.mapper.RoleMapper;
 import com.platform.system.rbac.mapper.RoleMenuMapper;
 import com.platform.system.rbac.mapper.RolePermissionMapper;
 import com.platform.system.rbac.mapper.RoleDeptMapper;
+import com.platform.system.rbac.mapper.UserRoleDeptMapper;
 import com.platform.system.rbac.mapper.UserRoleMapper;
 import com.platform.core.common.result.PageResult;
 import org.springframework.stereotype.Service;
@@ -47,29 +49,35 @@ public class RoleAdminService {
     private final RoleMenuMapper roleMenuMapper;
     private final RoleDeptMapper roleDeptMapper;
     private final UserRoleMapper userRoleMapper;
+    private final UserRoleDeptMapper userRoleDeptMapper;
     private final PermissionMapper permissionMapper;
     private final MenuMapper menuMapper;
     private final DeptMapper deptMapper;
     private final PermissionCacheService cacheService;
+    private final GrantCeiling ceiling;
 
     public RoleAdminService(RoleMapper roleMapper,
                             RolePermissionMapper rolePermissionMapper,
                             RoleMenuMapper roleMenuMapper,
                             RoleDeptMapper roleDeptMapper,
                             UserRoleMapper userRoleMapper,
+                            UserRoleDeptMapper userRoleDeptMapper,
                             PermissionMapper permissionMapper,
                             MenuMapper menuMapper,
                             DeptMapper deptMapper,
-                            PermissionCacheService cacheService) {
+                            PermissionCacheService cacheService,
+                            GrantCeiling ceiling) {
         this.roleMapper = roleMapper;
         this.rolePermissionMapper = rolePermissionMapper;
         this.roleMenuMapper = roleMenuMapper;
         this.roleDeptMapper = roleDeptMapper;
         this.userRoleMapper = userRoleMapper;
+        this.userRoleDeptMapper = userRoleDeptMapper;
         this.permissionMapper = permissionMapper;
         this.menuMapper = menuMapper;
         this.deptMapper = deptMapper;
         this.cacheService = cacheService;
+        this.ceiling = ceiling;
     }
 
     public PageResult<RoleDto.View> list(long page, long size, String keyword) {
@@ -113,8 +121,7 @@ public class RoleAdminService {
 
     @Transactional
     public void update(String id, RoleDto.UpdateRequest req) {
-        RoleEntity r = requireRole(id);
-        assertNotBuiltIn(r, "update");
+        RoleEntity r = requireEditable(id, "update");
         if (req.name() != null && !req.name().equals(r.getName())) {
             assertNameUnique(req.name(), id);
             r.setName(req.name());
@@ -122,12 +129,16 @@ public class RoleAdminService {
         if (req.description() != null) r.setDescription(req.description());
         if (req.dataScope() != null) {
             DictEnum.requireValid(DataScopeDict.class, req.dataScope(), "dataScope");
+            boolean changed = !req.dataScope().equals(r.getDataScope());
             r.setDataScope(req.dataScope());
+            if (changed && req.dataScope() != DataScopeDict.SELF.code()) ceiling.assertCanChangeScope(r);
         }
         if (req.sortOrder() != null) r.setSortOrder(req.sortOrder());
         if (req.status() != null) {
             DictEnum.requireValid(CommonStatus.class, req.status(), "status");
+            boolean enabling = req.status() == CommonStatus.ENABLED.code() && !req.status().equals(r.getStatus());
             r.setStatus(req.status());
+            if (enabling) ceiling.assertCanEnable(r);
         }
         ConcurrentEdit.requireApplied(roleMapper.updateById(r));
         cacheService.evictRole(id);
@@ -135,8 +146,7 @@ public class RoleAdminService {
 
     @Transactional
     public void delete(String id, boolean force) {
-        RoleEntity r = requireRole(id);
-        assertNotBuiltIn(r, "delete");
+        requireEditable(id, "delete");
         Long users = userRoleMapper.countActiveHoldersByRoleId(id, RequestContext.tenantIdOrDefault());
         long userCount = users == null ? 0L : users;
         if (userCount > 0 && !force) {
@@ -163,6 +173,9 @@ public class RoleAdminService {
         roleDeptMapper.update(null,
                 new UpdateWrapper<RoleDeptEntity>().eq("role_id", id).eq("mark", 1)
                         .set("mark", 0).set("update_user", "system"));
+        userRoleDeptMapper.update(null,
+                new UpdateWrapper<UserRoleDeptEntity>().eq("role_id", id).eq("mark", 1)
+                        .set("mark", 0).set("update_user", "system"));
         // Evict caches BEFORE soft-deleting user_role — evictRole finds users via
         // the mark=1 user_role rows, so we need them still present at this point.
         cacheService.evictRole(id);
@@ -181,12 +194,20 @@ public class RoleAdminService {
 
     @Transactional
     public void bindPermissions(String roleId, List<String> permissionIds) {
-        assertNotBuiltIn(requireRole(roleId), "bind permissions");
+        RoleEntity role = requireEditable(roleId, "bind permissions");
         LinkedHashSet<String> dedup = dedupOrEmpty(permissionIds);
         assertAllExist(dedup, "permission", ids ->
                 permissionMapper.selectCount(
                         new QueryWrapper<PermissionEntity>().eq("mark", 1).in("id", ids)));
         assertNoReservedSuperPermission(dedup);
+        LinkedHashSet<String> added = new LinkedHashSet<>(dedup);
+        rolePermissionMapper.findActivePermissionIdsByRoleId(roleId, RequestContext.tenantIdOrDefault())
+                .forEach(added::remove);
+        if (!added.isEmpty()) {
+            ceiling.assertCanAddPermissions(role, permissionMapper.selectList(
+                            new QueryWrapper<PermissionEntity>().eq("mark", 1).in("id", added))
+                    .stream().map(PermissionEntity::getCode).toList());
+        }
         rolePermissionMapper.update(null,
                 new UpdateWrapper<RolePermissionEntity>().eq("role_id", roleId).eq("mark", 1)
                         .set("mark", 0).set("update_user", "system"));
@@ -207,7 +228,7 @@ public class RoleAdminService {
 
     @Transactional
     public void bindMenus(String roleId, List<String> menuIds) {
-        assertNotBuiltIn(requireRole(roleId), "bind menus");
+        requireEditable(roleId, "bind menus");
         LinkedHashSet<String> dedup = dedupOrEmpty(menuIds);
         assertAllExist(dedup, "menu", ids ->
                 menuMapper.selectCount(
@@ -233,11 +254,18 @@ public class RoleAdminService {
 
     @Transactional
     public void bindDepts(String roleId, List<String> deptIds) {
-        assertNotBuiltIn(requireRole(roleId), "bind departments");
+        RoleEntity role = requireEditable(roleId, "bind departments");
         LinkedHashSet<String> dedup = dedupOrEmpty(deptIds);
         assertAllExist(dedup, "department", ids ->
                 deptMapper.selectCount(
                         new QueryWrapper<DeptEntity>().eq("mark", 1).in("id", ids)));
+        // Under any other scope the departments are inert; switching to CUSTOM checks them then.
+        if (Integer.valueOf(DataScopeDict.CUSTOM.code()).equals(role.getDataScope())) {
+            LinkedHashSet<String> added = new LinkedHashSet<>(dedup);
+            roleDeptMapper.findActiveDeptIdsByRoleId(roleId, RequestContext.tenantIdOrDefault())
+                    .forEach(added::remove);
+            if (!added.isEmpty()) ceiling.assertCanAddDepts(role, added);
+        }
         roleDeptMapper.update(null,
                 new UpdateWrapper<RoleDeptEntity>().eq("role_id", roleId).eq("mark", 1)
                         .set("mark", 0).set("update_user", "system"));
@@ -274,6 +302,15 @@ public class RoleAdminService {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR,
                     "One or more " + kind + " ids do not exist or are disabled");
         }
+    }
+
+    /** Lock the role, then load it, refusing the ones the caller may not touch at all. */
+    private RoleEntity requireEditable(String id, String op) {
+        ceiling.lockRoles(List.of(id));
+        RoleEntity r = requireRole(id);
+        assertNotBuiltIn(r, op);
+        ceiling.assertNotOwnRole(id);
+        return r;
     }
 
     private RoleEntity requireRole(String id) {

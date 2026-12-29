@@ -1,6 +1,7 @@
 package com.platform.system.rbac.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.platform.system.rbac.dto.RoleHolderScope;
 import com.platform.system.rbac.entity.UserRoleEntity;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -40,7 +41,7 @@ public interface UserRoleMapper extends BaseMapper<UserRoleEntity> {
                                     @Param("tenantId") String tenantId);
 
     /**
-     * Role IDs bound to a user <b>where the role itself is still live and in this
+     * Role assignments of a user <b>where the role itself is still live and in this
      * tenant</b>. Mirrors {@code RolePermissionMapper.findActivePermissionIdsByRoleId}:
      * a plain {@code selectList(user_id, mark=1)} also returns dangling links —
      * to soft-deleted roles, or (since the FK only checks {@code core_rbac_role(id)},
@@ -49,7 +50,7 @@ public interface UserRoleMapper extends BaseMapper<UserRoleEntity> {
      * list at all.
      */
     @Select("""
-            SELECT ur.role_id
+            SELECT ur.*
               FROM core_rbac_user_role ur
               JOIN core_rbac_role r
                 ON r.id = ur.role_id AND r.mark = 1 AND r.tenant_id = #{tenantId}
@@ -57,7 +58,20 @@ public interface UserRoleMapper extends BaseMapper<UserRoleEntity> {
                AND ur.mark = 1
                AND ur.tenant_id = #{tenantId}
             """)
-    List<String> findActiveRoleIdsByUserId(@Param("userId") String userId,
+    List<UserRoleEntity> findActiveByUserId(@Param("userId") String userId,
+                                            @Param("tenantId") String tenantId);
+
+    /** The distinct (override, holder department) pairs a role is held with, live users only, tenant-scoped. */
+    @Select("""
+            SELECT DISTINCT ur.data_scope, u.dept_id
+              FROM core_rbac_user_role ur
+              JOIN core_auth_user u
+                ON u.id = ur.user_id AND u.mark = 1 AND u.tenant_id = #{tenantId}
+             WHERE ur.role_id = #{roleId}
+               AND ur.mark = 1
+               AND ur.tenant_id = #{tenantId}
+            """)
+    List<RoleHolderScope> findHolderScopes(@Param("roleId") String roleId,
                                            @Param("tenantId") String tenantId);
 
     /**

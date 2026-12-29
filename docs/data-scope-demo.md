@@ -1,7 +1,9 @@
 # 数据范围演练 —— `business-demo`
 
 
-`business-demo` 模块演示 access-matrix 的 5 种 **数据范围**（`role.data_scope`）实际效果：同一张表、同一条 SQL，不同身份登录看到的行数不同。
+`business-demo` 模块演示 access-matrix 的 5 种 **数据范围**实际效果：同一张表、同一条 SQL，不同身份登录看到的行数不同。
+
+范围的默认值在角色上（`role.data_scope`）；把角色分配给某个用户时可以单独改（`user_role.data_scope`，空 = 沿用角色默认）。范围按**权限**分别计算：判断“能删哪些行”时，只看带有删除权限的角色。
 
 ## 一键启动
 
@@ -47,7 +49,7 @@ npm run dev
 
 | 登录身份 | 可见 task 条数 | 说明 |
 |---------|:---:|---|
-| `admin` (SUPER_ADMIN) | 15 | `*:*` 短路，所有数据 |
+| `admin` (SUPER_ADMIN) | 15 | 内置超管角色的范围是 ALL |
 | `tanaka_taro`        | 15 | ALL scope 等同放行 |
 | `yamada_hanako`      | 8  | 東京 5 条 + 京都 3 条 |
 | `sato_ken`           | 4  | 大阪 4 条 |
@@ -68,12 +70,13 @@ npm run dev
 
 - 切面定义：`core-infrastructure/.../security/rbac/DataScopeAspect.java`
 - 实际改写 SQL：`core-infrastructure/.../security/rbac/DataScopeHelper.java`
-- 决策构造：`core-system/.../rbac/service/DataScopeQueryService.java`（5 种 mode 取并集，ALL 短路）
+- 决策构造：`core-system/.../rbac/service/DataScopeQueryService.java`（每个角色产出一条“权限集 + 范围”，见 `DataScopeGrants`；同一权限来自多个角色时取并集，任一 ALL 即全可见）
 - **demo 使用范式**（业务方照抄这一段）：
 
 ```java
 // business-demo/.../task/service/TaskService.java
-DataScopeDecision decision = dataScopeResolver.currentDecision();
+// 传本端点 @RequiresPermission 的同一个权限码
+DataScopeDecision decision = dataScopeResolver.decisionFor(DemoPermissions.TASK_READ);
 LambdaQueryWrapper<TaskEntity> w = new LambdaQueryWrapper<TaskEntity>()
         .eq(TaskEntity::getMark, 1)
         .orderByDesc(TaskEntity::getCreateTime);
@@ -81,9 +84,9 @@ DataScopeHelper.apply(w, decision, TaskEntity::getDeptId, TaskEntity::getCreateU
 Page<TaskEntity> result = taskMapper.selectPage(p, w);
 ```
 
-`@DataScope` 注解只是**门禁**：service 忘了调 `apply` 时，dev/test profile 会抛 `INTERNAL_ERROR` 把问题在第一次集成时暴露出来；prod 仅 WARN 不中断业务。
+`@DataScope` 注解只是**门禁**：service 忘了调 `apply` 时，请求会以 `INTERNAL_ERROR` 被拒绝，所有环境都一样（prod 也不放行，否则就是把整个租户的数据给出去）。
 
-- **单对象端点也必须受约束**（`get/update/delete by id`）：`apply` 只过滤**列表**；按 id 取行用的 `selectById` 只受租户拦截器约束、**不**受数据范围约束。若不另行校验，DEPT/SELF 用户可猜 id 越部门读/改/删（IDOR）。范式见 `TaskService.loadVisibleOr404`：`selectById` 后用 `DataScopeHelper.isVisible(decision, deptId, createUser)` 判定，不可见即抛 `NOT_FOUND`（而非 `FORBIDDEN`，避免泄露 id 是否存在）。详见 backend/AGENTS.md Hard Rule 14。
+- **单对象端点也必须受约束**（`get/update/delete by id`）：`apply` 只过滤**列表**；按 id 取行用的 `selectById` 只受租户拦截器约束、**不**受数据范围约束。若不另行校验，DEPT/SELF 用户可猜 id 越部门读/改/删（IDOR）。范式见 `TaskService.loadVisibleOr404`：`selectById` 后用 `DataScopeHelper.isVisible(decision, deptId, createUser)` 判定，读不到即抛 `NOT_FOUND`（而非 `FORBIDDEN`，避免泄露 id 是否存在）；读得到、但超出当前操作的范围则抛 `FORBIDDEN`（`error.dataScope.outOfScope`）。详见 backend/AGENTS.md Hard Rule 14。
 
 ## 复位
 
@@ -91,6 +94,7 @@ Page<TaskEntity> result = taskMapper.selectPage(p, w);
 
 ```sql
 DELETE FROM demo_task WHERE id LIKE 'DEMOTASK%';
+DELETE FROM core_rbac_user_role_dept WHERE user_id LIKE '00000000000000000000USER1%';
 DELETE FROM core_rbac_user_role WHERE user_id LIKE '00000000000000000000USER1%';
 DELETE FROM core_auth_user WHERE id LIKE '00000000000000000000USER1%';
 ```

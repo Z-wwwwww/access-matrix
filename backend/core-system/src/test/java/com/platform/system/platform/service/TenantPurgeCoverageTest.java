@@ -51,6 +51,7 @@ class TenantPurgeCoverageTest {
             "core_rbac_role_menu",
             "core_rbac_role_permission",
             "core_rbac_user_role",
+            "core_rbac_user_role_dept",
             "core_support_session",
             "core_tenant",
             "core_user_invite",
@@ -77,6 +78,9 @@ class TenantPurgeCoverageTest {
         assertThat(order.indexOf("core_rbac_role_permission")).isLessThan(order.indexOf("core_rbac_role"));
         assertThat(order.indexOf("core_rbac_role_permission")).isLessThan(order.indexOf("core_rbac_permission"));
         assertThat(order.indexOf("core_rbac_role_dept")).isLessThan(order.indexOf("core_rbac_dept"));
+        for (String parent : new String[]{"core_auth_user", "core_rbac_role", "core_rbac_dept"}) {
+            assertThat(order.indexOf("core_rbac_user_role_dept")).isBetween(0, order.indexOf(parent) - 1);
+        }
         assertThat(order.indexOf("core_rbac_user_role")).isLessThan(order.indexOf("core_rbac_role"));
         assertThat(order.indexOf("core_rbac_user_role")).isLessThan(order.indexOf("core_auth_user"));
     }

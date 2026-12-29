@@ -8,12 +8,13 @@ import Switch from '@/components/ui/Switch.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
 import Tabs from '@/components/ui/Tabs.vue'
 import { TabsContent } from 'radix-vue'
-import { ChevronRight, ChevronDown, X } from 'lucide-vue-next'
-import { deptIconFor as deptIcon } from '@/utils/dept-icons'
+import { ChevronRight, ChevronDown } from 'lucide-vue-next'
+import DeptScopeTree from '@/components/shared/DeptScopeTree.vue'
 import LucideIcon from '@/components/shared/LucideIcon.vue'
 import { toast } from '@/composables/useToast'
 import { useMenuTitle } from '@/composables/useMenuTitle'
 import { useDict } from '@/composables/useDict'
+import { usePermission } from '@/composables/usePermission'
 import {
   addRoleApi, updateRoleApi,
   getRolePermissionsApi, bindRolePermissionsApi,
@@ -34,7 +35,11 @@ const props = defineProps({
 const emit = defineEmits(['update:open', 'saved'])
 
 const isEdit = computed(() => !!props.role)
-const isLocked = computed(() => isEdit.value && props.role?.isBuiltIn === 1)
+const { hasRole, hasPermission } = usePermission()
+const isBuiltIn = computed(() => isEdit.value && props.role?.isBuiltIn === 1)
+// Mirrors the backend's GrantCeiling: nobody but the tenant super admin edits a role they hold.
+const isOwnRole = computed(() => isEdit.value && hasRole(props.role.id) && !hasPermission('tenant:*'))
+const isLocked = computed(() => isBuiltIn.value || isOwnRole.value)
 const tab = ref('basic')
 
 // Tenant-wide super wildcards — reserved for the built-in Super Administrator
@@ -55,6 +60,8 @@ const commonStatus = useDict('common_status')
 
 const permsByModule = ref({})
 const selectedPermIds = ref([])
+/** What the role already carried when the drawer opened. */
+const originalPermIds = ref(new Set())
 const activePermModule = ref(null)
 
 const flatMenus = ref([])
@@ -62,7 +69,6 @@ const selectedMenuIds = ref([])
 const expandedMenuIds = ref(new Set())
 
 const deptTree = ref([])
-const expandedDeptIds = ref(new Set())
 const selectedDeptIds = ref([])
 
 const saving = ref(false)
@@ -102,6 +108,7 @@ watch(() => props.open, async (open) => {
     status: props.role?.status ?? 1
   })
   selectedPermIds.value = []
+  originalPermIds.value = new Set()
   selectedMenuIds.value = []
   selectedDeptIds.value = []
   selectionLoadFailed.value = false
@@ -118,8 +125,8 @@ watch(() => props.open, async (open) => {
   if (pRes.status === 'fulfilled' && pRes.value.data.code === 0) {
     let byModule = pRes.value.data.data || {}
     // 自定义角色（非内置）不能持有租户级超级通配权限——从选择器中剔除 tenant:* / *:*。
-    // 内置超管角色（isLocked）则保留可见但只读，正常展示其 tenant:* 权限。
-    if (!isLocked.value) {
+    // 内置超管角色则保留可见但只读，正常展示其 tenant:* 权限。
+    if (!isBuiltIn.value) {
       byModule = Object.fromEntries(
         Object.entries(byModule)
           .map(([m, perms]) => [m, perms.filter((p) => !RESERVED_SUPER_PERM_CODES.has(p.code))])
@@ -142,8 +149,6 @@ watch(() => props.open, async (open) => {
   }
   if (dRes.status === 'fulfilled' && dRes.value.data.code === 0) {
     deptTree.value = dRes.value.data.data || []
-    // ルート部署をデフォルトで展開（メニュー tab と同じ初期挙動）
-    expandedDeptIds.value = new Set(deptTree.value.map((d) => d.id))
   } else {
     console.warn('[RoleEdit] 部署ツリーの取得に失敗:', dRes.reason || dRes.value?.data?.msg)
   }
@@ -157,7 +162,10 @@ watch(() => props.open, async (open) => {
     const pOk = p.status === 'fulfilled' && p.value.data.code === 0
     const mOk = m.status === 'fulfilled' && m.value.data.code === 0
     const dOk = d.status === 'fulfilled' && d.value.data.code === 0
-    if (pOk) selectedPermIds.value = p.value.data.data || []
+    if (pOk) {
+      selectedPermIds.value = p.value.data.data || []
+      originalPermIds.value = new Set(selectedPermIds.value)
+    }
     if (mOk) selectedMenuIds.value = m.value.data.data || []
     if (dOk) selectedDeptIds.value = d.value.data.data || []
     // A dimension that failed to load must not be saved back as "empty" —
@@ -169,108 +177,6 @@ watch(() => props.open, async (open) => {
     }
   }
 })
-
-// ---- Depts tree: 展開状態を考慮した flat 列（メニュー tab と同じ展開ロジック） ----
-// 部署の選択はカスケードしない：data scope = CUSTOM の場合、backend が path-based に
-// 部分木展開する（DataScopeQueryService）ので、UI で子孫を自動勾選すると重複・冗長。
-// 代わりに「祖先が勾選されている」子孫は disabled + 半透明で「自動包含」を可視化する。
-const flatDeptTree = computed(() => {
-  const out = []
-  function walk(nodes, level) {
-    for (const n of nodes) {
-      out.push({ ...n, level })
-      if (expandedDeptIds.value.has(n.id) && n.children?.length) {
-        walk(n.children, level + 1)
-      }
-    }
-  }
-  walk(deptTree.value, 0)
-  return out
-})
-
-/** id → 全子孫 id（自分を含まない）。祖先勾選による「暗黙包含」判定に使う。 */
-const deptDescendantsMap = computed(() => {
-  const map = new Map()
-  function visit(nodes) {
-    for (const n of nodes) {
-      const ids = []
-      ;(function collect(children) {
-        for (const c of children) {
-          ids.push(c.id)
-          if (c.children?.length) collect(c.children)
-        }
-      })(n.children || [])
-      map.set(n.id, ids)
-      if (n.children?.length) visit(n.children)
-    }
-  }
-  visit(deptTree.value)
-  return map
-})
-
-const selectedDeptSet = computed(() => new Set(selectedDeptIds.value.map(String)))
-
-/** 祖先勾選で暗黙的に包含されている dept id 集合（backend の subtree expansion を UI で可視化）。 */
-const impliedDeptIds = computed(() => {
-  const implied = new Set()
-  for (const id of selectedDeptIds.value) {
-    const descendants = deptDescendantsMap.value.get(id) || []
-    for (const d of descendants) implied.add(String(d))
-  }
-  return implied
-})
-
-function isDeptChecked(id) {
-  return selectedDeptSet.value.has(String(id))
-}
-
-function isDeptImplied(id) {
-  return impliedDeptIds.value.has(String(id))
-}
-
-function toggleDept(id) {
-  if (isLocked.value) return
-  if (isDeptImplied(id)) return // 祖先勾選由来の自動包含 — 解除には祖先側を外す必要がある
-  const sel = new Set(selectedDeptIds.value)
-  if (sel.has(id)) sel.delete(id)
-  else sel.add(id)
-  selectedDeptIds.value = [...sel]
-}
-
-function toggleDeptExpand(id) {
-  if (expandedDeptIds.value.has(id)) expandedDeptIds.value.delete(id)
-  else expandedDeptIds.value.add(id)
-}
-
-// ---- 失効バインド（幽霊選択）の可視化 ----
-// 部署ツリー（findAllForTenant）は status=1 のみ返すので、「バインド済みなのに
-// ツリーに存在しない」dept id = 停用 or 削除済み。ツリーに描画されない＝画面では
-// 見えないのに保存のたび原様に書き戻される幽霊選択になるため、明示的に列挙して
-// 外せるようにする。ツリー取得失敗時（deptTree 空）は誤判定するので出さない。
-const treeDeptIds = computed(() => {
-  const ids = new Set()
-  ;(function walk(nodes) {
-    for (const n of nodes) {
-      ids.add(String(n.id))
-      if (n.children?.length) walk(n.children)
-    }
-  })(deptTree.value)
-  return ids
-})
-
-const invalidDeptIds = computed(() => {
-  if (!deptTree.value.length) return []
-  return selectedDeptIds.value.filter((id) => !treeDeptIds.value.has(String(id)))
-})
-
-function removeInvalidDept(id) {
-  selectedDeptIds.value = selectedDeptIds.value.filter((v) => String(v) !== String(id))
-}
-
-function clearInvalidDepts() {
-  const inv = new Set(invalidDeptIds.value.map(String))
-  selectedDeptIds.value = selectedDeptIds.value.filter((v) => !inv.has(String(v)))
-}
 
 // ---- Permissions two-pane: module ごとのカウント + 全選択トグル ----
 const selectedPermSet = computed(() => new Set(selectedPermIds.value.map(String)))
@@ -307,8 +213,17 @@ function isPermChecked(id) {
   return selectedPermSet.value.has(String(id))
 }
 
-function togglePerm(id) {
-  if (isLocked.value) return
+/**
+ * The backend refuses to ADD a permission the caller does not hold. One the role
+ * already carries can be taken away, and put back before saving.
+ */
+function isPermDisabled(p) {
+  return isLocked.value || (!hasPermission(p.code) && !originalPermIds.value.has(p.id))
+}
+
+function togglePerm(p) {
+  if (isPermDisabled(p)) return
+  const id = p.id
   const sel = new Set(selectedPermIds.value)
   if (sel.has(id)) sel.delete(id)
   else sel.add(id)
@@ -317,7 +232,7 @@ function togglePerm(id) {
 
 function toggleAllInActiveModule() {
   if (isLocked.value) return
-  const perms = activeModulePerms.value
+  const perms = activeModulePerms.value.filter((p) => !isPermDisabled(p))
   if (!perms.length) return
   const sel = new Set(selectedPermIds.value)
   const allOn = perms.every((p) => sel.has(p.id))
@@ -470,6 +385,8 @@ async function save() {
     if (failed) {
       // msg is already localized by request.js's localizeError.
       toast.error(failed.data?.msg || t('common.message.saveFailed'))
+      // The new role exists by now; saving this form again would create a second one.
+      if (!isEdit.value) { emit('saved'); emit('update:open', false) }
       return
     }
     toast.success(t('common.message.saveSuccessful'))
@@ -489,7 +406,7 @@ async function save() {
   >
     <div v-if="isLocked"
          class="mb-3 text-xs px-3 py-2 rounded bg-amber-100 border border-amber-300 text-amber-900">
-      {{ t('role.edit.lockedHint') }}
+      {{ isBuiltIn ? t('role.edit.lockedHint') : t('role.edit.ownRoleHint') }}
     </div>
 
     <!-- 基本情報：常時編集可（tab 外）。分割線なし、下の tab 領域の背景色で視覚分離。 -->
@@ -506,6 +423,7 @@ async function save() {
         <div>
           <label class="text-xs text-muted-foreground block mb-1">{{ t('role.edit.label.dataScope') }}</label>
           <Select v-model="form.dataScope" :options="dataScope.options.value" :disabled="isLocked" />
+          <p class="text-xs text-muted-foreground mt-1">{{ t('role.edit.dataScopeHint') }}</p>
         </div>
         <div>
           <label class="text-xs text-muted-foreground block mb-1">{{ t('role.edit.label.status') }}</label>
@@ -564,7 +482,7 @@ async function save() {
                 <Checkbox
                   :model-value="activeModuleAllChecked"
                   :indeterminate="activeModuleIndeterminate"
-                  :disabled="isLocked || !activeModulePerms.length"
+                  :disabled="activeModulePerms.every(isPermDisabled)"
                   @change="toggleAllInActiveModule"
                 >
                   <span class="text-xs text-muted-foreground">
@@ -577,16 +495,18 @@ async function save() {
                   v-for="p in activeModulePerms"
                   :key="p.id"
                   :class="[
-                    'flex items-center justify-between gap-3 px-3 py-2 rounded-md text-sm cursor-pointer transition',
+                    'flex items-center justify-between gap-3 px-3 py-2 rounded-md text-sm transition',
+                    isPermDisabled(p) ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
                     isPermChecked(p.id) ? 'bg-primary/10' : 'hover:bg-muted/40'
                   ]"
-                  @click="togglePerm(p.id)"
+                  :title="isPermDisabled(p) && !isLocked ? t('role.edit.tooltip.notHeld') : ''"
+                  @click="togglePerm(p)"
                 >
                   <div class="flex items-center gap-2.5 min-w-0">
                     <Checkbox
                       :model-value="isPermChecked(p.id)"
-                      :disabled="isLocked"
-                      @change="togglePerm(p.id)"
+                      :disabled="isPermDisabled(p)"
+                      @change="togglePerm(p)"
                     />
                     <span class="truncate" :class="isPermChecked(p.id) && 'font-medium'">
                       {{ t(`permission.${p.code}`, p.code) }}
@@ -648,78 +568,8 @@ async function save() {
       </TabsContent>
 
       <TabsContent v-if="form.dataScope === 5" value="depts" force-mount>
-        <!-- 失効バインド（停用/削除済みの部署がまだバインドされている）警告 -->
-        <div v-if="invalidDeptIds.length"
-             class="mx-4 mt-3 p-3 rounded-lg border border-amber-500/40 bg-amber-500/10 text-sm space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-medium text-amber-700 dark:text-amber-400">{{ t('role.edit.invalidDepts.title') }}</span>
-            <button v-if="!isLocked" type="button"
-                    class="text-xs px-2 py-1 rounded border border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
-                    @click="clearInvalidDepts">
-              {{ t('role.edit.invalidDepts.clear') }}
-            </button>
-          </div>
-          <p class="text-xs text-muted-foreground">{{ t('role.edit.invalidDepts.hint') }}</p>
-          <div class="flex flex-wrap gap-1.5">
-            <span v-for="id in invalidDeptIds" :key="id"
-                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted font-mono text-xs">
-              {{ id }}
-              <button v-if="!isLocked" type="button" class="text-muted-foreground hover:text-destructive"
-                      :title="t('role.edit.invalidDepts.remove')" @click="removeInvalidDept(id)">
-                <X class="size-3" />
-              </button>
-            </span>
-          </div>
-        </div>
         <div class="p-4 max-h-96 overflow-y-auto bg-muted/20" :class="isLocked && 'opacity-60 pointer-events-none'">
-          <div v-if="flatDeptTree.length" class="space-y-0.5">
-            <div
-              v-for="d in flatDeptTree"
-              :key="d.id"
-              :class="[
-                'flex items-center gap-2 px-2 py-2 text-sm rounded-md transition',
-                isDeptImplied(d.id)
-                  ? 'bg-primary/5 opacity-60 cursor-not-allowed'
-                  : isDeptChecked(d.id)
-                    ? 'bg-primary/10 cursor-pointer'
-                    : 'hover:bg-muted/40 cursor-pointer'
-              ]"
-              :style="{ paddingLeft: 8 + d.level * 20 + 'px' }"
-              :title="isDeptImplied(d.id) ? t('role.edit.dept.impliedTooltip') : ''"
-              @click="toggleDept(d.id)"
-            >
-              <button
-                v-if="d.children?.length"
-                type="button"
-                class="size-4 inline-flex items-center justify-center text-muted-foreground hover:text-foreground shrink-0"
-                @click.stop="toggleDeptExpand(d.id)"
-              >
-                <ChevronDown v-if="expandedDeptIds.has(d.id)" class="size-4" />
-                <ChevronRight v-else class="size-4" />
-              </button>
-              <span v-else class="inline-block size-4 shrink-0"></span>
-              <Checkbox
-                :model-value="isDeptChecked(d.id) || isDeptImplied(d.id)"
-                :disabled="isLocked || isDeptImplied(d.id)"
-                @change="toggleDept(d.id)"
-              />
-              <component :is="deptIcon(d.level)" :size="14" class="text-muted-foreground shrink-0" />
-              <span class="font-medium truncate min-w-0"
-                    :class="isDeptChecked(d.id) ? 'text-foreground' : 'text-foreground/90'">
-                {{ d.name }}
-              </span>
-              <span class="text-[11px] text-muted-foreground font-mono px-1.5 py-0.5 rounded bg-muted shrink-0">
-                {{ d.code }}
-              </span>
-              <span v-if="isDeptImplied(d.id) && !isDeptChecked(d.id)"
-                    class="ml-auto text-[10px] text-muted-foreground italic shrink-0">
-                {{ t('role.edit.dept.impliedTag') }}
-              </span>
-            </div>
-          </div>
-          <div v-else class="text-sm text-muted-foreground p-6 text-center">
-            {{ t('role.edit.message.noDepts') }}
-          </div>
+          <DeptScopeTree v-model="selectedDeptIds" :tree="deptTree" :disabled="isLocked" />
         </div>
       </TabsContent>
       </Tabs>
@@ -733,7 +583,7 @@ async function save() {
 </button>
         <button class="h-9 px-3 rounded bg-primary text-primary-foreground text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 :disabled="saving || isLocked"
-                :title="isLocked ? t('role.edit.tooltip.locked') : ''"
+                :title="isBuiltIn ? t('role.edit.tooltip.locked') : isOwnRole ? t('role.edit.ownRoleHint') : ''"
                 @click="save">
           {{ saving ? t('role.edit.message.saving') : t('common.button.save') }}
         </button>

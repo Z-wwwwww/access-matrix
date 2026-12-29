@@ -61,7 +61,7 @@ class TaskServiceDictGateTest {
     void setUp() {
         RequestContext.set("demo", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "tester", Locale.JAPAN, "trace-1");
         service = new TaskService(taskMapper, dataScopeResolver, publisher, dictQueryService, events);
-        when(dataScopeResolver.currentDecision()).thenReturn(DataScopeDecision.unrestricted("01ARZ3NDEKTSV4RRFFQ69G5FAV"));
+        when(dataScopeResolver.decisionFor(anyString())).thenReturn(DataScopeDecision.unrestricted("01ARZ3NDEKTSV4RRFFQ69G5FAV"));
         // updateById now goes through ConcurrentEdit.requireApplied(...): 0 affected rows
         // means a concurrent editor advanced the @Version column. Mockito defaults an int
         // return to 0, so every mocked update would look like a lost update.

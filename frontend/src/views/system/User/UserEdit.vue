@@ -3,7 +3,9 @@ import { ref, reactive, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Drawer from '@/components/ui/Drawer.vue'
 import Input from '@/components/ui/Input.vue'
+import Select from '@/components/ui/Select.vue'
 import Switch from '@/components/ui/Switch.vue'
+import DeptScopeTree from '@/components/shared/DeptScopeTree.vue'
 import DeptTreeDialog from '@/components/shared/DeptTreeDialog.vue'
 import { Check } from 'lucide-vue-next'
 import { toast } from '@/composables/useToast'
@@ -11,9 +13,11 @@ import { useDict } from '@/composables/useDict'
 import { isValidEmail } from '@/lib/validators'
 import { addUserApi, updateUserApi, getUserRolesApi, assignUserRolesApi } from '@/services/user'
 import { getRoleListApi } from '@/services/role'
+import { getDeptTreeApi } from '@/services/dept'
 
 const { t } = useI18n()
 const commonStatus = useDict('common_status')
+const dataScope = useDict('data_scope')
 
 const props = defineProps({
   open: Boolean,
@@ -41,6 +45,13 @@ const form = reactive({
 
 const allRoles = ref([])
 const selectedRoleIds = ref([])
+
+/** Select value for "follow the role's default scope" — sent to the API as null. */
+const SCOPE_INHERIT = 0
+const SCOPE_CUSTOM = 5
+/** roleId → { dataScope, deptIds }: the rows each role applies to, for this user only. */
+const scopeByRole = ref({})
+const deptTree = ref([])
 const saving = ref(false)
 
 /**
@@ -71,6 +82,36 @@ const visibleRoles = computed(() =>
   allRoles.value.filter((r) => !roleLocked(r) || selectedRoleIds.value.includes(r.id))
 )
 
+const selectedRoles = computed(() =>
+  visibleRoles.value.filter((r) => selectedRoleIds.value.includes(r.id) && scopeByRole.value[r.id])
+)
+
+function scopeOptions(role) {
+  return [
+    { value: SCOPE_INHERIT, label: t('user.edit.scope.inherit', { scope: dataScope.label(role.dataScope) }) },
+    ...dataScope.options.value
+  ]
+}
+
+function applyAssignments(assignments) {
+  selectedRoleIds.value = assignments.map((a) => a.roleId)
+  scopeByRole.value = Object.fromEntries(assignments.map((a) => [
+    a.roleId, { dataScope: a.dataScope ?? SCOPE_INHERIT, deptIds: a.deptIds || [] }
+  ]))
+}
+
+/** The payload assignUserRolesApi expects — the user's COMPLETE new set. */
+function toAssignments() {
+  return selectedRoleIds.value.map((roleId) => {
+    const scope = scopeByRole.value[roleId]
+    return {
+      roleId,
+      dataScope: scope.dataScope === SCOPE_INHERIT ? null : scope.dataScope,
+      deptIds: scope.dataScope === SCOPE_CUSTOM ? scope.deptIds : []
+    }
+  })
+}
+
 watch(() => props.open, async (open) => {
   if (!open) return
   Object.assign(form, {
@@ -87,15 +128,20 @@ watch(() => props.open, async (open) => {
   // doesn't fire, and without this the ref would still hold the PREVIOUSLY opened
   // user's roles — saving would then copy that user's roles onto this one.
   selectedRoleIds.value = []
+  scopeByRole.value = {}
   roleLoadFailed.value = false
   try {
     const r = await getRoleListApi({ page: 1, size: 100 })
     if (r.data.code === 0) allRoles.value = r.data.data.records || []
   } catch { /* ignore */ }
+  try {
+    const r = await getDeptTreeApi()
+    if (r.data.code === 0) deptTree.value = r.data.data || []
+  } catch { /* ignore — already-selected departments are kept as they are */ }
   if (props.user) {
     try {
       const r = await getUserRolesApi(props.user.id)
-      if (r.data.code === 0) selectedRoleIds.value = r.data.data || []
+      if (r.data.code === 0) applyAssignments(r.data.data || [])
       else roleLoadFailed.value = true
     } catch {
       roleLoadFailed.value = true
@@ -108,7 +154,10 @@ function toggleRole(r) {
   if (roleLocked(r)) return
   const idx = selectedRoleIds.value.indexOf(r.id)
   if (idx >= 0) selectedRoleIds.value.splice(idx, 1)
-  else selectedRoleIds.value.push(r.id)
+  else {
+    selectedRoleIds.value.push(r.id)
+    scopeByRole.value[r.id] ??= { dataScope: SCOPE_INHERIT, deptIds: [] }
+  }
 }
 
 function isRoleSelected(id) {
@@ -124,6 +173,15 @@ async function save() {
   // so saving here would revoke the user's roles. See roleLoadFailed.
   if (roleLoadFailed.value) {
     toast.error(t('user.edit.message.loadRolesFailed'))
+    return
+  }
+  const assignments = toAssignments()
+  // Checked up front: roles are assigned AFTER the user row is saved, so letting
+  // the backend refuse this would leave a half-finished save behind.
+  const noDept = assignments.find((a) => a.dataScope === SCOPE_CUSTOM && !a.deptIds.length)
+  if (noDept) {
+    const role = allRoles.value.find((r) => r.id === noDept.roleId)
+    toast.error(t('user.edit.message.scopeDeptRequired', { role: role?.name || noDept.roleId }))
     return
   }
   saving.value = true
@@ -151,8 +209,13 @@ async function save() {
       if (r.data.code !== 0) { toast.error(r.data.msg || t('user.edit.message.createFailed')); return }
       userId = r.data.data
     }
-    const r2 = await assignUserRolesApi(userId, selectedRoleIds.value)
-    if (r2.data.code !== 0) { toast.error(r2.data.msg || t('user.edit.message.assignRolesFailed')); return }
+    const r2 = await assignUserRolesApi(userId, assignments)
+    if (r2.data.code !== 0) {
+      toast.error(r2.data.msg || t('user.edit.message.assignRolesFailed'))
+      // The new user exists by now; saving this form again would only report a duplicate.
+      if (!isEdit.value) { emit('saved'); emit('update:open', false) }
+      return
+    }
     toast.success(t('common.message.saveSuccessful'))
     emit('saved')
     emit('update:open', false)
@@ -264,6 +327,24 @@ async function save() {
           </div>
           <div v-else class="text-xs text-muted-foreground p-2">{{ t('user.edit.message.noRoles') }}</div>
         </div>
+      </div>
+
+      <!-- ロールごとのデータ範囲：既定はロール側の設定に従い、このユーザーだけ上書きできる -->
+      <div v-if="selectedRoles.length">
+        <label class="text-xs text-muted-foreground block mb-1">{{ t('user.edit.scope.title') }}</label>
+        <div class="border border-border rounded-lg divide-y divide-border">
+          <div v-for="r in selectedRoles" :key="r.id" class="p-2 space-y-2">
+            <div class="grid grid-cols-2 gap-3 items-center">
+              <span class="text-sm font-medium truncate" :title="r.name">{{ r.name }}</span>
+              <Select v-model="scopeByRole[r.id].dataScope" :options="scopeOptions(r)" :clearable="false" />
+            </div>
+            <div v-if="scopeByRole[r.id].dataScope === SCOPE_CUSTOM"
+                 class="max-h-56 overflow-y-auto rounded-md bg-muted/20 p-2">
+              <DeptScopeTree v-model="scopeByRole[r.id].deptIds" :tree="deptTree" />
+            </div>
+          </div>
+        </div>
+        <p class="text-xs text-muted-foreground mt-1">{{ t('user.edit.scope.hint') }}</p>
       </div>
     </div>
 

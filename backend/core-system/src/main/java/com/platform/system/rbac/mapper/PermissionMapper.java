@@ -36,4 +36,17 @@ public interface PermissionMapper extends BaseMapper<PermissionEntity> {
             """)
     List<String> findPermissionCodesByUserId(@Param("userId") String userId,
                                              @Param("tenantId") String tenantId);
+
+    /** Permission codes one role carries (wildcards included), tenant-scoped. */
+    @Select("""
+            SELECT p.code
+              FROM core_rbac_permission p
+              JOIN core_rbac_role_permission rp
+                ON rp.permission_id = p.id AND rp.mark = 1 AND rp.tenant_id = #{tenantId}
+             WHERE p.mark = 1
+               AND p.tenant_id = #{tenantId}
+               AND rp.role_id = #{roleId}
+            """)
+    List<String> findPermissionCodesByRoleId(@Param("roleId") String roleId,
+                                             @Param("tenantId") String tenantId);
 }

@@ -2,6 +2,7 @@ package com.platform.business.demo.task.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.platform.business.demo.security.DemoPermissions;
 import com.platform.business.demo.task.TaskStatus;
 import com.platform.business.demo.task.dto.TaskDto;
 import com.platform.business.demo.task.entity.TaskEntity;
@@ -142,7 +143,7 @@ public class TaskService {
             w.eq(TaskEntity::getStatus, status);
         }
 
-        DataScopeDecision decision = dataScopeResolver.currentDecision();
+        DataScopeDecision decision = dataScopeResolver.decisionFor(DemoPermissions.TASK_READ);
         DataScopeHelper.apply(w, decision, TaskEntity::getDeptId, TaskEntity::getCreateUser);
 
         Page<TaskEntity> result = taskMapper.selectPage(p, w);
@@ -151,7 +152,7 @@ public class TaskService {
     }
 
     public TaskDto.View get(String id) {
-        TaskEntity t = loadVisibleOr404(id);
+        TaskEntity t = loadVisibleOr404(id, DemoPermissions.TASK_READ);
         return toView(t);
     }
 
@@ -163,15 +164,27 @@ public class TaskService {
      * DEPT/SELF-scoped caller could read or mutate any row in the tenant by id
      * (IDOR). Out-of-scope (and missing) both surface as NOT_FOUND so the
      * response never reveals that an id the caller may not see exists.
+     *
+     * <p>Scope is per permission: a caller may read a row they are not allowed to
+     * change. That row is no secret to them, so it gets an honest FORBIDDEN
+     * instead of a "not found" for something on their screen.
+     *
+     * @param permission the code the calling endpoint requires
      */
-    private TaskEntity loadVisibleOr404(String id) {
+    private TaskEntity loadVisibleOr404(String id, String permission) {
         TaskEntity t = taskMapper.selectById(id);
-        if (t == null || t.getMark() == null || t.getMark() != 1
-                || !DataScopeHelper.isVisible(dataScopeResolver.currentDecision(),
-                        t.getDeptId(), t.getCreateUser())) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "Task not found: " + id);
+        if (t != null && t.getMark() != null && t.getMark() == 1) {
+            if (inScope(t, permission)) return t;
+            if (inScope(t, DemoPermissions.TASK_READ)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "error.dataScope.outOfScope");
+            }
         }
-        return t;
+        throw new BusinessException(ErrorCode.NOT_FOUND, "Task not found: " + id);
+    }
+
+    private boolean inScope(TaskEntity t, String permission) {
+        return DataScopeHelper.isVisible(dataScopeResolver.decisionFor(permission),
+                t.getDeptId(), t.getCreateUser());
     }
 
     @Transactional
@@ -195,7 +208,7 @@ public class TaskService {
 
     @Transactional
     public void update(String id, TaskDto.UpdateRequest req) {
-        TaskEntity t = loadVisibleOr404(id);
+        TaskEntity t = loadVisibleOr404(id, DemoPermissions.TASK_UPDATE);
         if (req.deptId() != null && !req.deptId().isBlank()) t.setDeptId(req.deptId());
         if (req.title() != null) t.setTitle(req.title());
         if (req.content() != null) t.setContent(req.content());
@@ -224,7 +237,7 @@ public class TaskService {
 
     @Transactional
     public void delete(String id) {
-        TaskEntity t = loadVisibleOr404(id);
+        TaskEntity t = loadVisibleOr404(id, DemoPermissions.TASK_DELETE);
         // mark は @TableLogic — BaseMapper.updateById では SET 句から除外されるので UpdateWrapper で明示。
         taskMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<TaskEntity>()
