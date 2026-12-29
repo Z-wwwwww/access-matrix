@@ -12,7 +12,6 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
-import org.springframework.mock.env.MockEnvironment;
 
 import java.lang.reflect.Proxy;
 
@@ -38,9 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p><b>2. It must gate only the methods that take a wrapper.</b> It used to
  * demand a marked argument on EVERY method of a {@code @DataScope} mapper.
  * {@code selectById(Serializable)} has no wrapper to mark, so the demand could
- * never be satisfied — and {@code dev} is the DEFAULT profile
- * ({@code active: ${SPRING_PROFILES_ACTIVE:dev}}) and is strict, so on every
- * developer machine {@code GET/PUT/DELETE /demo/task/&#123;id&#125;} — all three
+ * never be satisfied — so {@code GET/PUT/DELETE /demo/task/&#123;id&#125;} — all three
  * enter {@code TaskService.loadVisibleOr404} → {@code selectById} — threw
  * INTERNAL_ERROR before reaching the database. {@code DemoSeeder} died on its
  * first task probe for the same reason, and {@code seed()} funnels that into one
@@ -83,11 +80,7 @@ class DataScopeAspectOnMapperProxyTest {
     static class Config {
         @Bean
         DataScopeAspect dataScopeAspect() {
-            // "test" is one of the two strict profiles, so a missed marker throws
-            // rather than merely warning — the behaviour under test.
-            MockEnvironment env = new MockEnvironment();
-            env.setActiveProfiles("test");
-            return new DataScopeAspect(env);
+            return new DataScopeAspect();
         }
 
         @Bean
@@ -117,7 +110,7 @@ class DataScopeAspectOnMapperProxyTest {
     }
 
     @Test
-    void anUnmarkedWrapperIsRejectedUnderAStrictProfile() {
+    void anUnmarkedWrapperIsRejected() {
         ScopedMapper m = mapper();
 
         assertThatThrownBy(() -> m.selectPage(new Object(), new QueryWrapper<>()))

@@ -8,10 +8,7 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.Order;
-import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 /**
@@ -22,16 +19,9 @@ import org.springframework.stereotype.Component;
  * parameter ({@code selectById}, {@code insert}, id-keyed hand-written
  * statements) are out of scope — see {@code takesQueryWrapper}.
  *
- * <p>Strict vs lenient is decided by the active Spring profile:
- * <ul>
- *   <li>{@code dev} / {@code test} → strict: throw 500. Developers see the
- *       missed filter immediately. (These are the two profiles
- *       {@link #isStrict()} actually checks; this repo ships
- *       {@code application{,-dev,-prod,-test}.yml} and has no {@code local}.)</li>
- *   <li>Anything else (prod) → lenient: log {@code WARN}. We don't want a
- *       single mis-wired Mapper to take down a production request, but the
- *       warning surfaces in the log pipeline and ops triage will pick it up.</li>
- * </ul>
+ * <p>A missed filter is refused in every environment, production included: letting
+ * the query through would hand the caller every row in the tenant, and nobody would
+ * notice until someone read the log.
  *
  * <p>Pointcut covers both per-method and type-level {@code @DataScope}
  * annotations. Runs at high precedence (order 5) so it fires before
@@ -42,26 +32,14 @@ import org.springframework.stereotype.Component;
 @Order(5)
 public class DataScopeAspect {
 
-    private static final Logger log = LoggerFactory.getLogger(DataScopeAspect.class);
-
-    private final Environment env;
-
-    public DataScopeAspect(Environment env) {
-        this.env = env;
-    }
-
     @Around("@annotation(com.platform.core.common.security.DataScope) " +
             "|| @within(com.platform.core.common.security.DataScope)")
     public Object check(ProceedingJoinPoint pjp) throws Throwable {
         if (takesQueryWrapper(pjp) && !anyArgMarked(pjp.getArgs())) {
             String sig = pjp.getSignature().toShortString();
-            String msg = "@DataScope-annotated method " + sig
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "@DataScope-annotated method " + sig
                     + " was invoked without a wrapper marked by DataScopeHelper.apply() — "
-                    + "the service forgot to filter scope. Reject the request.";
-            if (isStrict()) {
-                throw new BusinessException(ErrorCode.INTERNAL_ERROR, msg);
-            }
-            log.warn(msg);
+                    + "the service forgot to filter scope. Reject the request.");
         }
         return pjp.proceed();
     }
@@ -74,9 +52,7 @@ public class DataScopeAspect {
      * {@code updateById}, hand-written statements keyed by id — has no wrapper to
      * mark, so demanding one is not a scope check, it is an unconditional refusal.
      *
-     * <p>It behaved as one. {@code dev} is the DEFAULT profile
-     * ({@code active: ${SPRING_PROFILES_ACTIVE:dev}}) and {@code dev} is strict, so
-     * on every developer machine three of the demo module's five endpoints —
+     * <p>It behaved as one: three of the demo module's five endpoints —
      * {@code GET/PUT/DELETE /demo/task/&#123;id&#125;}, all of which enter
      * {@code TaskService.loadVisibleOr404} → {@code selectById(id)} — threw
      * INTERNAL_ERROR before touching the database. {@code DemoSeeder} died on its
@@ -104,15 +80,6 @@ public class DataScopeAspect {
         if (args == null) return false;
         for (Object a : args) {
             if (DataScopeContext.wasApplied(a)) return true;
-        }
-        return false;
-    }
-
-    private boolean isStrict() {
-        for (String p : env.getActiveProfiles()) {
-            if ("dev".equalsIgnoreCase(p) || "test".equalsIgnoreCase(p)) {
-                return true;
-            }
         }
         return false;
     }
