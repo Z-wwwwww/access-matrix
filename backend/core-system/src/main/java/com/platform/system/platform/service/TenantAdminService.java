@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.error.BusinessException;
+import com.platform.core.common.error.ConcurrentEdit;
 import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.time.AppTime;
 import com.platform.core.common.id.IdGenerator;
@@ -13,6 +14,7 @@ import com.platform.core.common.result.PageResult;
 import com.platform.core.infrastructure.config.properties.AppMailProperties;
 import com.platform.core.infrastructure.mail.MailService;
 import com.platform.core.infrastructure.numbering.NumberingService;
+import com.platform.core.infrastructure.persistence.KeywordSearch;
 import com.platform.core.infrastructure.security.keycloak.KeycloakRealmService;
 import com.platform.core.infrastructure.security.keycloak.KeycloakUserService;
 import com.platform.system.auth.service.InviteTokenService;
@@ -218,9 +220,7 @@ public class TenantAdminService {
         QueryWrapper<TenantEntity> w = new QueryWrapper<TenantEntity>()
                 .eq("mark", 1)
                 .orderByDesc("create_time");
-        if (keyword != null && !keyword.isBlank()) {
-            w.and(q -> q.like("tenant_code", keyword).or().like("display_name", keyword));
-        }
+        KeywordSearch.apply(w, keyword, "tenant_code", "display_name");
         // Optional status segment (1=active / 0=suspended; TenantStatus). null = all.
         if (status != null) {
             w.eq("status", status);
@@ -604,9 +604,7 @@ public class TenantAdminService {
         }
 
         // Invalidate any still-open invites so only the freshly-minted link works.
-        jdbc.update("UPDATE core_user_invite SET used_at = ? "
-                        + "WHERE tenant_id = ? AND user_id = ? AND used_at IS NULL AND mark = 1",
-                OffsetDateTime.now(), tenantCode, userId);
+        inviteTokenService.closeOpen(tenantCode, userId);
 
         String token = inviteTokenService.mint(tenantCode, userId, keycloakId);
         sendInviteMail(username, targetEmail, displayName, tenantCode, token);
@@ -718,6 +716,18 @@ public class TenantAdminService {
         if (row == null || !Integer.valueOf(1).equals(row.getMark())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "Tenant not found: " + id);
         }
+        ConcurrentEdit.requireUnchanged(req.updateTime(), row.getUpdateTime());
+
+        // Row first: a save that lost the race must not reach Keycloak, and a Keycloak failure rolls the row back.
+        ConcurrentEdit.requireApplied(tenantMapper.update(null,
+                new UpdateWrapper<TenantEntity>()
+                        .eq("id", id)
+                        .eq("mark", 1)
+                        .eq("update_time", row.getUpdateTime())
+                        .set("display_name", req.displayName())
+                        .set("contact_email", req.contactEmail())
+                        .set("update_user", "platform-admin")
+                        .set("update_time", OffsetDateTime.now())));
 
         KeycloakRealmService realmService = realmServiceProvider.getIfAvailable();
         if (realmService != null) {
@@ -730,15 +740,6 @@ public class TenantAdminService {
                         "Could not update realm displayName in Keycloak: " + e.getMessage());
             }
         }
-
-        tenantMapper.update(null,
-                new UpdateWrapper<TenantEntity>()
-                        .eq("id", id)
-                        .eq("mark", 1)
-                        .set("display_name", req.displayName())
-                        .set("contact_email", req.contactEmail())
-                        .set("update_user", "platform-admin")
-                        .set("update_time", OffsetDateTime.now()));
 
         log.info("[tenant] updated tenant '{}' (id={}) — displayName='{}', contactEmail='{}'",
                 row.getTenantCode(), id, req.displayName(), req.contactEmail());

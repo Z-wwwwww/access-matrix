@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+import java.time.OffsetDateTime;
 import java.util.Map;
 
 public final class MenuAdminDto {
@@ -49,7 +50,9 @@ public final class MenuAdminDto {
             @Size(max = 64) String tabUnique,
             @Size(max = 255) String redirect,
             @Size(max = 128) String permissionCode,
-            Integer status) {}
+            Integer status,
+            // The version the form was loaded with, null = not checked (ConcurrentEdit.requireUnchanged).
+            OffsetDateTime updateTime) {}
 
     public record View(
             String id,
@@ -69,5 +72,6 @@ public final class MenuAdminDto {
             String tabUnique,
             String redirect,
             String permissionCode,
-            Integer status) {}
+            Integer status,
+            OffsetDateTime updateTime) {}
 }

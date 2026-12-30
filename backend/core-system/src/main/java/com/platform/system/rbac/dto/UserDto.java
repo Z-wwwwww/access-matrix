@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 public final class UserDto {
@@ -69,7 +70,9 @@ public final class UserDto {
             @Email @Size(max = 255) String email,
             @Size(max = 128) String displayName,
             @Size(max = ULID_LEN) String deptId,
-            Integer status) {}
+            Integer status,
+            // The version the form was loaded with, null = not checked (ConcurrentEdit.requireUnchanged).
+            OffsetDateTime updateTime) {}
 
     /**
      * Self-service profile edit (the Profile page). Contact fields only —
@@ -97,7 +100,8 @@ public final class UserDto {
             // The frontend uses it to lock structural fields (only email /
             // display name editable) and to hide the force-logout / suspend /
             // delete actions; the backend enforces the same on every path.
-            boolean superAdmin) {}
+            boolean superAdmin,
+            OffsetDateTime updateTime) {}
 
     /**
      * One role held by a user, plus the rows that role applies to for this user.

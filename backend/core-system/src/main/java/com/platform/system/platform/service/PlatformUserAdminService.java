@@ -2,6 +2,7 @@ package com.platform.system.platform.service;
 
 import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.error.BusinessException;
+import com.platform.core.common.error.ConcurrentEdit;
 import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.id.IdGenerator;
 import com.platform.core.common.result.PageResult;
@@ -9,10 +10,12 @@ import com.platform.core.common.security.BuiltInRoles;
 import com.platform.core.infrastructure.config.properties.AppMailProperties;
 import com.platform.core.infrastructure.mail.MailService;
 import com.platform.core.infrastructure.numbering.NumberingService;
+import com.platform.core.infrastructure.persistence.KeywordSearch;
 import com.platform.core.infrastructure.security.ForceLogoutService;
 import com.platform.core.infrastructure.security.TempPasswords;
 import com.platform.core.infrastructure.security.keycloak.KeycloakUserService;
 import com.platform.system.auth.service.InviteTokenService;
+import com.platform.system.auth.service.PasswordResetTokenService;
 import com.platform.system.auth.service.SessionTerminationService;
 import com.platform.system.platform.dto.PlatformUserDto;
 import org.slf4j.Logger;
@@ -23,7 +26,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.Timestamp;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -73,6 +78,7 @@ public class PlatformUserAdminService {
     private final AppMailProperties mailProps;
     /** Single-use invite-token mint — backs the "resend invite link" (plan B). */
     private final InviteTokenService inviteTokenService;
+    private final PasswordResetTokenService resetTokens;
     /** Shared owner of enable/disable session + Keycloak side-effects (see setEnabled). */
     private final SessionTerminationService sessionTermination;
     /** Per-tenant user_no allocation — see {@link #nextSystemUserNo()}. */
@@ -94,6 +100,7 @@ public class PlatformUserAdminService {
                                     ObjectProvider<MailService> mailProvider,
                                     AppMailProperties mailProps,
                                     InviteTokenService inviteTokenService,
+                                    PasswordResetTokenService resetTokens,
                                     SessionTerminationService sessionTermination,
                                     NumberingService numberingService,
                                     ObjectProvider<PlatformUserAdminService> self) {
@@ -103,6 +110,7 @@ public class PlatformUserAdminService {
         this.mailProvider = mailProvider;
         this.mailProps = mailProps;
         this.inviteTokenService = inviteTokenService;
+        this.resetTokens = resetTokens;
         this.sessionTermination = sessionTermination;
         this.numberingService = numberingService;
         this.self = self;
@@ -130,12 +138,12 @@ public class PlatformUserAdminService {
         size = Math.min(MAX_PAGE_SIZE, Math.max(1, size));
         StringBuilder where = new StringBuilder(
                 "FROM core_auth_user u WHERE u.tenant_id = ? AND u.mark = 1");
+        Object[] countArgs = { SYSTEM_TENANT };
         if (keyword != null && !keyword.isBlank()) {
             where.append(" AND (u.username ILIKE ? OR u.email ILIKE ? OR u.display_name ILIKE ?)");
+            String pattern = KeywordSearch.pattern(keyword);
+            countArgs = new Object[] { SYSTEM_TENANT, pattern, pattern, pattern };
         }
-        Object[] countArgs = keyword == null || keyword.isBlank()
-                ? new Object[] { SYSTEM_TENANT }
-                : new Object[] { SYSTEM_TENANT, like(keyword), like(keyword), like(keyword) };
         Long total = jdbc.queryForObject("SELECT COUNT(*) " + where, Long.class, countArgs);
         long totalVal = total == null ? 0 : total;
 
@@ -146,7 +154,7 @@ public class PlatformUserAdminService {
         pageArgs[countArgs.length + 1] = offset;
 
         List<PlatformUserDto.View> rows = jdbc.query(
-                "SELECT u.id, u.username, u.email, u.display_name, u.status, u.create_time, "
+                "SELECT u.id, u.username, u.email, u.display_name, u.status, u.create_time, u.update_time, "
                         + "       EXISTS(SELECT 1 FROM core_rbac_user_role r "
                         + "              WHERE r.user_id = u.id AND r.tenant_id = '" + SYSTEM_TENANT + "' "
                         + "                AND r.role_id = '" + BuiltInRoles.PLATFORM_ADMIN_ID + "' AND r.mark = 1) AS platform_admin "
@@ -155,7 +163,8 @@ public class PlatformUserAdminService {
                         rs.getString("id"), rs.getString("username"), rs.getString("email"),
                         rs.getString("display_name"), (Integer) rs.getObject("status"),
                         rs.getBoolean("platform_admin"),
-                        rs.getObject("create_time", java.time.OffsetDateTime.class)),
+                        rs.getObject("create_time", OffsetDateTime.class),
+                        rs.getObject("update_time", OffsetDateTime.class)),
                 pageArgs);
         return PageResult.of(rows, totalVal, page, size);
     }
@@ -270,6 +279,9 @@ public class PlatformUserAdminService {
         jdbc.update("UPDATE core_rbac_user_role SET mark = 0, update_time = ? "
                 + "WHERE user_id = ? AND tenant_id = ? AND mark = 1", now, t.id(), SYSTEM_TENANT);
         jdbc.update("UPDATE core_auth_user SET mark = 0, update_time = ? WHERE id = ?", now, t.id());
+        // Links already mailed to the user must stop working too.
+        inviteTokenService.closeOpen(SYSTEM_TENANT, t.id());
+        resetTokens.closeOpen(SYSTEM_TENANT, t.id());
         KeycloakUserService kc = userServiceProvider.getIfAvailable();
         if (kc != null && t.keycloakId() != null && !t.keycloakId().isBlank()) {
             try {
@@ -346,10 +358,7 @@ public class PlatformUserAdminService {
             return false;
         }
         try {
-            OffsetDateTime now = OffsetDateTime.now();
-            jdbc.update("UPDATE core_user_invite SET used_at = ?, update_time = ? "
-                            + "WHERE user_id = ? AND tenant_id = ? AND used_at IS NULL",
-                    now, now, userId, SYSTEM_TENANT);
+            inviteTokenService.closeOpen(SYSTEM_TENANT, userId);
             String token = inviteTokenService.mint(SYSTEM_TENANT, userId, kcId);
             Map<String, Object> model = new HashMap<>();
             model.put("appName", mailProps.fromName());
@@ -410,6 +419,7 @@ public class PlatformUserAdminService {
     @Transactional
     public void update(String id, PlatformUserDto.UpdateRequest req) {
         Target t = requireManageable(id);
+        ConcurrentEdit.requireUnchanged(req.updateTime(), t.updateTime());
         // Same precise duplicate pre-check as create, excluding the row being
         // edited — email doubles as a login identifier, and KC's own
         // duplicate rejection only surfaces as a generic operationFailed.
@@ -421,12 +431,15 @@ public class PlatformUserAdminService {
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR, "error.opsuser.emailExists");
             }
         }
+        // Row first: a save that lost the race must not reach Keycloak, and a Keycloak failure rolls the row back.
+        ConcurrentEdit.requireApplied(jdbc.update(
+                "UPDATE core_auth_user SET email = ?, display_name = ?, update_time = ? "
+                        + "WHERE id = ? AND update_time = ?",
+                req.email(), req.displayName(), OffsetDateTime.now(), t.id(), t.updateTime()));
         KeycloakUserService kc = userServiceProvider.getIfAvailable();
         if (kc != null && t.keycloakId() != null && !t.keycloakId().isBlank()) {
             kc.updateProfile(SYSTEM_REALM, t.keycloakId(), req.email(), req.displayName());
         }
-        jdbc.update("UPDATE core_auth_user SET email = ?, display_name = ?, update_time = ? WHERE id = ?",
-                req.email(), req.displayName(), OffsetDateTime.now(), t.id());
         log.info("[platform-user] updated ops user '{}' (id={}) email/displayName", t.username(), t.id());
     }
 
@@ -483,7 +496,7 @@ public class PlatformUserAdminService {
         Map<String, Object> u;
         try {
             u = jdbc.queryForMap(
-                    "SELECT id, username, email, display_name, keycloak_id FROM core_auth_user "
+                    "SELECT id, username, email, display_name, keycloak_id, update_time FROM core_auth_user "
                             + "WHERE id = ? AND tenant_id = ? AND mark = 1", id, SYSTEM_TENANT);
         } catch (EmptyResultDataAccessException e) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "Platform user not found: " + id);
@@ -501,10 +514,12 @@ public class PlatformUserAdminService {
                     "Cannot manage a platform admin (ops) account");
         }
         return new Target(userId, (String) u.get("username"), (String) u.get("email"),
-                (String) u.get("display_name"), (String) u.get("keycloak_id"));
+                (String) u.get("display_name"), (String) u.get("keycloak_id"),
+                ((Timestamp) u.get("update_time")).toInstant().atOffset(ZoneOffset.UTC));
     }
 
-    private record Target(String id, String username, String email, String displayName, String keycloakId) {}
+    private record Target(String id, String username, String email, String displayName, String keycloakId,
+                          OffsetDateTime updateTime) {}
 
     /**
      * Next {@code user_no} for the system tenant — through the shared
@@ -543,9 +558,5 @@ public class PlatformUserAdminService {
      */
     private String nextSystemUserNo() {
         return numberingService.next(USER_NO_KBN, SYSTEM_TENANT);
-    }
-
-    private static String like(String kw) {
-        return "%" + kw + "%";
     }
 }

@@ -2,6 +2,7 @@ package com.platform.system.rbac.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,6 +23,7 @@ public class DeptNode {
      */
     private String leaderUserId;
     private Integer status;
+    private OffsetDateTime updateTime;
     private List<DeptNode> children = new ArrayList<>();
 
     public String getId() { return id; }
@@ -50,6 +52,9 @@ public class DeptNode {
 
     public Integer getStatus() { return status; }
     public void setStatus(Integer status) { this.status = status; }
+
+    public OffsetDateTime getUpdateTime() { return updateTime; }
+    public void setUpdateTime(OffsetDateTime updateTime) { this.updateTime = updateTime; }
 
     public List<DeptNode> getChildren() { return children; }
     public void setChildren(List<DeptNode> children) { this.children = children; }

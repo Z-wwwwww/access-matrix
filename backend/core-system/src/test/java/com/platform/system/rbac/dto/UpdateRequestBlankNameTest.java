@@ -29,16 +29,16 @@ class UpdateRequestBlankNameTest {
     }
 
     private static DeptAdminDto.UpdateRequest dept(String name) {
-        return new DeptAdminDto.UpdateRequest(null, name, null, null, null);
+        return new DeptAdminDto.UpdateRequest(null, name, null, null, null, null);
     }
 
     private static RoleDto.UpdateRequest role(String name) {
-        return new RoleDto.UpdateRequest(name, null, null, null, null);
+        return new RoleDto.UpdateRequest(name, null, null, null, null, null);
     }
 
     private static MenuAdminDto.UpdateRequest menu(String title) {
         return new MenuAdminDto.UpdateRequest(null, title, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null);
     }
 
     private static void assertRefused(Object request, String field) {

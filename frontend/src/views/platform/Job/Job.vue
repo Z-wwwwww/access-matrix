@@ -59,7 +59,11 @@ async function fetchData() {
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
+    } else {
+      toast.error(res.data.msg || t('common.message.loadFailed'))
     }
+  } catch (e) {
+    if (isLatest()) toast.error(e.message)
   } finally {
     if (isLatest()) loading.value = false
   }
@@ -109,6 +113,7 @@ function openEdit(row) {
   editForm.maxRunSeconds = row.maxRunSeconds
   editForm.concurrent = row.concurrent
   editForm.remark = row.remark || ''
+  editForm.updateTime = row.updateTime
   showEdit.value = true
 }
 
@@ -119,7 +124,8 @@ async function saveEdit() {
       cron: editForm.cron,
       maxRunSeconds: editForm.maxRunSeconds,
       concurrent: editForm.concurrent,
-      remark: editForm.remark
+      remark: editForm.remark,
+      updateTime: editForm.updateTime
     })
     if (res.data.code === 0) {
       toast.success(t('job.message.saveSuccess'))
@@ -127,6 +133,7 @@ async function saveEdit() {
       fetchData()
     } else {
       toast.error(res.data.msg || t('job.message.updateFailed'))
+      if (res.data.code === 702) fetchData()   // changed by someone else: show the current rows behind the form
     }
   } catch (e) {
     toast.error(e.message)
@@ -172,7 +179,11 @@ async function fetchLogs() {
     if (res.data.code === 0) {
       logList.value = res.data.data.records || []
       logTotal.value = res.data.data.total || 0
+    } else {
+      toast.error(res.data.msg || t('common.message.loadFailed'))
     }
+  } catch (e) {
+    if (isLatest()) toast.error(e.message)
   } finally {
     if (isLatest()) logLoading.value = false
   }

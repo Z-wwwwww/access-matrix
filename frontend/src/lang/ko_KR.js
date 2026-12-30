@@ -8,7 +8,7 @@ import permissions from './generated/permissions.ko_KR.json'
 export default {
   error: {
     common: {
-      concurrentEdit: '다른 사용자가 이 항목을 먼저 수정했습니다. 새로 고침 후 다시 시도하세요.',
+      concurrentEdit: '다른 사용자가 이 항목을 먼저 수정하여 변경 내용이 저장되지 않았습니다. 닫았다가 다시 열어 변경해 주세요.',
       duplicateKey: '해당 이름 또는 코드는 이미 사용 중입니다. 새로고침 후 다른 값으로 시도해 주세요.'
     },
     dict: {
@@ -22,6 +22,12 @@ export default {
       itemInUse: '이 값은 기존 데이터가 사용 중이라 삭제할 수 없습니다. 비활성화하세요',
       notFound: '사전 또는 항목을 찾을 수 없습니다',
       invalidValue: '잘못된 사전 값입니다'
+    },
+    job: {
+      alreadyRunning: '이 작업은 이미 실행 중입니다. 끝난 뒤 다시 시도하세요.',
+      notFound: '작업을 찾을 수 없습니다. 삭제되었을 수 있으니 목록을 새로 고치세요.',
+      noImplementation: '이 작업에 해당하는 프로그램이 없어 실행할 수 없습니다.',
+      schedulerUnavailable: '스케줄러가 비활성화되었거나 종료 중이어서 작업이 실행되지 않았습니다.'
     },
     password: {
       tooLong: '비밀번호가 너무 깁니다. 영문·숫자는 최대 72자, 한글은 약 24자까지 가능합니다'
@@ -154,6 +160,7 @@ export default {
       userDeleted: '(삭제됨)',
       userNameUnavailable: '(이름을 표시할 수 없음)',
       loading: '로딩 중',
+      loadFailed: '불러오지 못했습니다. 다시 시도하세요.',
       processing: '처리 중...',
       sending: '전송 중...',
       loginSuccessful: '로그인되었습니다',

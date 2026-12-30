@@ -98,7 +98,7 @@ function openCreateType() {
 }
 function openEditType(row) {
   typeIsEdit.value = true
-  Object.assign(typeForm, { id: row.id, dictCode: row.dictCode, nameI18n: { ...(row.nameI18n || {}) }, remark: row.remark || '' })
+  Object.assign(typeForm, { id: row.id, dictCode: row.dictCode, nameI18n: { ...(row.nameI18n || {}) }, remark: row.remark || '', updateTime: row.updateTime })
   showType.value = true
 }
 function buildI18n(obj) {
@@ -111,9 +111,13 @@ async function saveType() {
   try {
     const body = { nameI18n: buildI18n(typeForm.nameI18n), remark: typeForm.remark }
     let r
-    if (typeIsEdit.value) r = await updateDictTypeApi(typeForm.id, body)
+    if (typeIsEdit.value) r = await updateDictTypeApi(typeForm.id, { ...body, updateTime: typeForm.updateTime })
     else r = await addDictTypeApi({ dictCode: typeForm.dictCode, ...body })
-    if (r.data.code !== 0) { toast.error(r.data.msg || t('dict.message.saveFailed')); return }
+    if (r.data.code !== 0) {
+      toast.error(r.data.msg || t('dict.message.saveFailed'))
+      if (r.data.code === 702) loadTypes()   // changed by someone else: show the current rows behind the form
+      return
+    }
     toast.success(t('dict.message.saveSuccess'))
     showType.value = false
     await loadTypes()
@@ -150,7 +154,7 @@ function openEditItem(row) {
   itemIsEdit.value = true
   Object.assign(itemForm, {
     id: row.id, itemValue: row.itemValue, labelI18n: { ...(row.labelI18n || {}) },
-    sortNo: row.sortNo ?? 0, cssClass: row.cssClass || '', status: row.status ?? 1
+    sortNo: row.sortNo ?? 0, cssClass: row.cssClass || '', status: row.status ?? 1, updateTime: row.updateTime
   })
   showItem.value = true
 }
@@ -163,9 +167,13 @@ async function saveItem() {
       status: itemForm.status
     }
     let r
-    if (itemIsEdit.value) r = await updateDictItemApi(itemForm.id, body)
+    if (itemIsEdit.value) r = await updateDictItemApi(itemForm.id, { ...body, updateTime: itemForm.updateTime })
     else r = await addDictItemApi(selected.value, { itemValue: itemForm.itemValue, ...body })
-    if (r.data.code !== 0) { toast.error(r.data.msg || t('dict.message.saveFailed')); return }
+    if (r.data.code !== 0) {
+      toast.error(r.data.msg || t('dict.message.saveFailed'))
+      if (r.data.code === 702) selectType(selected.value)   // changed by someone else: show the current rows behind the form
+      return
+    }
     toast.success(t('dict.message.saveSuccess'))
     showItem.value = false
     dictStore.invalidate(selected.value) // 让正在使用该字典的下拉刷新

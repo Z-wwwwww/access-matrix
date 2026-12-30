@@ -5,9 +5,11 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.error.BusinessException;
+import com.platform.core.common.error.ConcurrentEdit;
 import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.result.PageResult;
 import com.platform.core.common.time.AppTime;
+import com.platform.core.infrastructure.persistence.KeywordSearch;
 import com.platform.core.infrastructure.scheduling.DynamicJobScheduler;
 import com.platform.core.infrastructure.scheduling.entity.CoreJobEntity;
 import com.platform.core.infrastructure.scheduling.entity.CoreJobLogEntity;
@@ -52,9 +54,7 @@ public class JobAdminService {
         QueryWrapper<CoreJobEntity> w = new QueryWrapper<CoreJobEntity>()
                 .eq("mark", 1)
                 .orderByAsc("job_code");   // scope column dropped in V42 — order by code only
-        if (keyword != null && !keyword.isBlank()) {
-            w.and(q -> q.like("job_code", keyword).or().like("name", keyword));
-        }
+        KeywordSearch.apply(w, keyword, "job_code", "name");
         Page<CoreJobEntity> result = jobMapper.selectPage(p, w);
         List<JobDto.View> records = result.getRecords().stream().map(this::toView).toList();
         return PageResult.of(records, result.getTotal(), page, size);
@@ -77,19 +77,20 @@ public class JobAdminService {
     @Transactional
     public void update(String id, JobDto.UpdateRequest req) {
         CoreJobEntity row = require(id);
+        ConcurrentEdit.requireUnchanged(req.updateTime(), row.getUpdateTime());
         if (!CronExpression.isValidExpression(req.cron())) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED,
                     "Invalid cron expression: " + req.cron());
         }
         UpdateWrapper<CoreJobEntity> u = new UpdateWrapper<CoreJobEntity>()
-                .eq("id", id).eq("mark", 1)
+                .eq("id", id).eq("mark", 1).eq("update_time", row.getUpdateTime())
                 .set("cron", req.cron())
                 .set("update_time", OffsetDateTime.now());
         if (req.name() != null && !req.name().isBlank()) u.set("name", req.name());
         if (req.maxRunSeconds() != null) u.set("max_run_seconds", req.maxRunSeconds());
         if (req.concurrent() != null) u.set("concurrent", req.concurrent());
         if (req.remark() != null) u.set("remark", req.remark());
-        jobMapper.update(null, u);
+        ConcurrentEdit.requireApplied(jobMapper.update(null, u));
         reconcile();
     }
 
@@ -103,21 +104,20 @@ public class JobAdminService {
         reconcile();
     }
 
-    /** 即時実行。設定行の租户で {@code trigger_type=manual} 実行を投入する。 */
+    /** 即時実行。始められないとき（実行中・実装なし・スケジューラ停止）は理由を返す。 */
     public void runNow(String id) {
         CoreJobEntity row = require(id);
         DynamicJobScheduler scheduler = schedulerProvider.getIfAvailable();
         if (scheduler == null) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR,
-                    "Scheduler is disabled (app.scheduler.enabled=false)");
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "error.job.schedulerUnavailable");
         }
-        scheduler.runNow(row.getJobCode(), row.getTenantId(), RequestContext.userId());
+        scheduler.runNow(row, RequestContext.userId());
     }
 
     private CoreJobEntity require(String id) {
         CoreJobEntity row = jobMapper.selectById(id);   // 租户拦截器でスコープ済み
         if (row == null || !Integer.valueOf(1).equals(row.getMark())) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "Job not found: " + id);
+            throw new BusinessException(ErrorCode.NOT_FOUND, "error.job.notFound");
         }
         return row;
     }

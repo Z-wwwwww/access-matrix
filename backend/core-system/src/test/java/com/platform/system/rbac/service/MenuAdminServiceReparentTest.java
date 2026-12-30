@@ -16,6 +16,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -84,7 +85,7 @@ class MenuAdminServiceReparentTest {
     private static MenuAdminDto.UpdateRequest reparent(String newParentId) {
         // Only parentId is set; every other field stays null so update() leaves it alone.
         return new MenuAdminDto.UpdateRequest(newParentId, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -203,5 +204,38 @@ class MenuAdminServiceReparentTest {
                 .hasMessageContaining("Menu not found");
 
         verify(menuMapper, never()).insert(any(MenuEntity.class));
+    }
+
+    // ─── the version the form was loaded with ───────────────────────────
+
+    private static final OffsetDateTime STORED = OffsetDateTime.parse("2026-01-01T00:00:00.123456Z");
+
+    private static MenuAdminDto.UpdateRequest retitle(OffsetDateTime loaded) {
+        return new MenuAdminDto.UpdateRequest(null, "New title", null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, loaded);
+    }
+
+    @Test
+    void update_onAnOutdatedForm_isRefused_andNothingWritten() {
+        seedChain();
+        tree.get("mid").setUpdateTime(STORED);
+
+        assertThatThrownBy(() -> service.update("mid", retitle(STORED.minusSeconds(1))))
+                .hasMessage("error.common.concurrentEdit");
+
+        verify(menuMapper, never()).updateById(any(MenuEntity.class));
+        verify(cacheService, never()).evictAllMenus();
+    }
+
+    @Test
+    void update_withTheLoadedVersion_orNone_isSaved() {
+        seedChain();
+        tree.get("mid").setUpdateTime(STORED);
+        assertThat(service.get("mid").updateTime()).isEqualTo(STORED);
+
+        service.update("mid", retitle(STORED));
+        service.update("mid", retitle(null));
+
+        verify(menuMapper, org.mockito.Mockito.times(2)).updateById(tree.get("mid"));
     }
 }

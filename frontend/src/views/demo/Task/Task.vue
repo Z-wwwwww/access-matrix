@@ -138,7 +138,8 @@ function openEdit(row) {
     status: row.status ?? 1,
     priority: row.priority ?? 2,
     assigneeUserId: row.assigneeUserId || '',
-    dueDate: row.dueDate || ''
+    dueDate: row.dueDate || '',
+    updateTime: row.updateTime
   })
   showEdit.value = true
 }
@@ -156,9 +157,13 @@ async function save() {
     }
     // 更新は null = 変更なし、'' = クリア。日付には '' が無いので clearDueDate で明示する。
     const r = isEdit.value
-      ? await updateDemoTaskApi(editForm.id, { ...body, clearDueDate: !editForm.dueDate })
+      ? await updateDemoTaskApi(editForm.id, { ...body, clearDueDate: !editForm.dueDate, updateTime: editForm.updateTime })
       : await addDemoTaskApi(body)
-    if (r.data.code !== 0) { toast.error(r.data.msg || t('task.message.saveFailed')); return }
+    if (r.data.code !== 0) {
+      toast.error(r.data.msg || t('task.message.saveFailed'))
+      if (r.data.code === 702) fetchData()   // changed by someone else: show the current rows behind the form
+      return
+    }
     toast.success(t('task.message.saveSuccess'))
     showEdit.value = false
     fetchData()

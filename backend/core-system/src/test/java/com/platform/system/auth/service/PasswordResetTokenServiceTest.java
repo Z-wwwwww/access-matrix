@@ -175,4 +175,18 @@ class PasswordResetTokenServiceTest {
 
         verify(mapper, never()).markUsed(any(), any());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void closeOpen_deactivatesUnusedTokensWithoutMarkingThemUsed() {
+        // A used token tells OIDC JIT that the account moved off SSO.
+        service.closeOpen("acme", "ulid-user");
+
+        ArgumentCaptor<UpdateWrapper<PasswordResetTokenEntity>> cap = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(mapper).update(any(), cap.capture());
+        UpdateWrapper<PasswordResetTokenEntity> w = cap.getValue();
+        assertThat(w.getSqlSegment()).contains("tenant_id =", "user_id =", "used_at IS NULL");
+        assertThat(w.getSqlSet()).contains("mark=").doesNotContain("used_at=");
+        assertThat(w.getParamNameValuePairs().values()).contains("acme", "ulid-user", 0);
+    }
 }

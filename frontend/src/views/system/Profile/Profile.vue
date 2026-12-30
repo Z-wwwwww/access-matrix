@@ -36,6 +36,8 @@ async function load() {
       me.value = meRes.data.data
       form.displayName = me.value.displayName || ''
       form.email = me.value.email || ''
+    } else {
+      toast.error(meRes.data.msg || t('common.message.loadFailed'))
     }
     if (deptRes.data.code === 0) {
       const map = new Map()
@@ -48,6 +50,8 @@ async function load() {
       walk(deptRes.data.data || [])
       deptNameMap.value = map
     }
+  } catch (e) {
+    toast.error(e.message)
   } finally {
     loading.value = false
   }

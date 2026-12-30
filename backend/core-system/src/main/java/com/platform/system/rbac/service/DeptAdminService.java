@@ -21,6 +21,7 @@ import com.platform.system.rbac.mapper.UserRoleDeptMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
 import java.util.Objects;
 
 @Service
@@ -77,6 +78,7 @@ public class DeptAdminService {
     @Transactional
     public void update(String id, DeptAdminDto.UpdateRequest req, boolean force) {
         DeptEntity d = require(id);
+        ConcurrentEdit.requireUnchanged(req.updateTime(), d.getUpdateTime());
         // null = leave where it is, blank = move to the top level.
         String newParentId = blankToNull(req.parentId());
         if (req.parentId() != null && !Objects.equals(newParentId, d.getParentId())) {
@@ -202,7 +204,9 @@ public class DeptAdminService {
             }
             userMapper.update(null,
                     new UpdateWrapper<UserEntity>().in("dept_id", subtreeIds)
-                            .set("dept_id", null).set("update_user", "system"));
+                            .set("dept_id", null).set("update_user", "system")
+                            // A user form opened before this still holds the deleted department.
+                            .set("update_time", OffsetDateTime.now()));
             roleDeptMapper.update(null,
                     new UpdateWrapper<RoleDeptEntity>().in("dept_id", subtreeIds).eq("mark", 1)
                             .set("mark", 0).set("update_user", "system"));

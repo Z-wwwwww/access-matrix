@@ -138,6 +138,7 @@ function openEdit(row) {
   editForm.username = row.username
   editForm.email = row.email || ''
   editForm.displayName = row.displayName || ''
+  editForm.updateTime = row.updateTime
   showEdit.value = true
 }
 
@@ -154,7 +155,8 @@ async function submitEdit() {
   try {
     const res = await updatePlatformUserApi(editForm.id, {
       email: editForm.email,
-      displayName: editForm.displayName
+      displayName: editForm.displayName,
+      updateTime: editForm.updateTime
     })
     if (res.data.code === 0) {
       showEdit.value = false
@@ -162,6 +164,7 @@ async function submitEdit() {
       fetchData()
     } else {
       toast.error(res.data.msg || t('platform.user.message.opFailed'))
+      if (res.data.code === 702) fetchData()   // changed by someone else: show the current rows behind the form
     }
   } catch (e) {
     toast.error(e.message || t('platform.user.message.opFailed'))

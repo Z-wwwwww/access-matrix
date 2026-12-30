@@ -41,12 +41,14 @@ const expanded = ref(new Set())
 
 const showEdit = ref(false)
 const isEdit = ref(false)
-const editForm = reactive({
+// A new menu needs path '' and not null: vue-router cannot register a child route without a path.
+const emptyForm = () => ({
   id: null, parentId: null, code: '', title: '', titleI18n: {}, menuType: 2,
   path: '', component: '', icon: '', sortOrder: 0,
   hide: 0, hideFooter: 0, hideSidebar: 0, pinned: 0,
-  permissionCode: '', status: 1
+  tabUnique: null, redirect: null, permissionCode: '', status: 1, updateTime: null
 })
+const editForm = reactive(emptyForm())
 
 const menuType = useDict('menu_type')
 
@@ -159,7 +161,11 @@ async function fetchData() {
       list.value = res.data.data || []
       // 默认展开根
       list.value.filter(m => !m.parentId).forEach(m => expanded.value.add(m.id))
+    } else {
+      toast.error(res.data.msg || t('menu.message.fetchFailed'))
     }
+  } catch (e) {
+    if (isLatest()) toast.error(e.message)
   } finally { if (isLatest()) loading.value = false }
 }
 
@@ -170,18 +176,13 @@ function toggle(id) {
 
 function openCreate(parent = null) {
   isEdit.value = false
-  Object.assign(editForm, {
-    id: null, parentId: parent?.id || null, code: '', title: '', titleI18n: {},
-    menuType: parent ? 2 : 1,
-    path: '', component: '', icon: '', sortOrder: 0,
-    hide: 0, hideFooter: 0, hideSidebar: 0, pinned: 0,
-    permissionCode: '', status: 1
-  })
+  Object.assign(editForm, emptyForm(), { parentId: parent?.id || null, menuType: parent ? 2 : 1 })
   showEdit.value = true
 }
 function openEdit(row) {
   isEdit.value = true
-  Object.assign(editForm, row)
+  // The API leaves out fields that are NULL. In the PUT null = unchanged and '' = clear.
+  for (const key of Object.keys(emptyForm())) editForm[key] = row[key] ?? null
   // backend が null を返してくる場合があるので reactive オブジェクトとして空 map を担保。
   editForm.titleI18n = { ...(row.titleI18n || {}) }
   // 防御：历史脏数据可能存在 menuType≠2 但 pinned=1 的记录，
@@ -210,7 +211,11 @@ async function save() {
   try {
     if (isEdit.value) {
       const r = await editMenuApi(editForm)
-      if (r.data.code !== 0) { toast.error(r.data.msg); return }
+      if (r.data.code !== 0) {
+        toast.error(r.data.msg)
+        if (r.data.code === 702) fetchData()   // changed by someone else: show the current rows behind the form
+        return
+      }
     } else {
       const r = await addMenuApi(editForm)
       if (r.data.code !== 0) { toast.error(r.data.msg); return }

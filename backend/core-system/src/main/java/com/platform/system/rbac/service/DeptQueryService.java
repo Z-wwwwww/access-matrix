@@ -77,6 +77,7 @@ public class DeptQueryService {
         n.setSortOrder(d.getSortOrder());
         n.setLeaderUserId(d.getLeaderUserId());
         n.setStatus(d.getStatus());
+        n.setUpdateTime(d.getUpdateTime());
         return n;
     }
 }

@@ -8,7 +8,7 @@ import permissions from './generated/permissions.zh_CN.json'
 export default {
   error: {
     common: {
-      concurrentEdit: '该记录已被他人修改，请刷新后重试。',
+      concurrentEdit: '该记录已被他人修改，本次修改未保存。请关闭后重新打开，再改一次。',
       duplicateKey: '该名称或编码已被占用，请刷新后换一个值重试。'
     },
     dict: {
@@ -22,6 +22,12 @@ export default {
       itemInUse: '该值已被现有数据引用，不可删除，请改为停用',
       notFound: '字典或字典项不存在',
       invalidValue: '无效的字典值'
+    },
+    job: {
+      alreadyRunning: '该任务正在执行，请等它结束后再试',
+      notFound: '任务不存在，可能已被删除，请刷新列表',
+      noImplementation: '此任务没有对应的程序实现，无法执行',
+      schedulerUnavailable: '调度器未启用或正在停止，任务没有执行'
     },
     password: {
       tooLong: '密码过长：最多 72 个字母或数字，约合 24 个汉字'
@@ -154,6 +160,7 @@ export default {
       userDeleted: '(已删除)',
       userNameUnavailable: '(无法显示姓名)',
       loading: '加载中',
+      loadFailed: '加载失败，请重试',
       processing: '处理中...',
       sending: '发送中...',
       loginSuccessful: '登录成功',

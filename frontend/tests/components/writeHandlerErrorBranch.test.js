@@ -36,8 +36,8 @@ const SRC = resolve(__dirname, '../../src')
 
 /**
  * API names whose prefix marks them as a write. Read helpers (`getX`, `listX`,
- * `probeX`) are out of scope: a failed read shows an empty list, which is its own
- * (visible) signal, and several of them are deliberately non-fatal decoration.
+ * `probeX`) are out of scope: several of them are deliberately non-fatal decoration.
+ * The list pages' own reads are covered by `latestRequest.test.js`.
  */
 const WRITE_VERBS = [
   'add', 'create', 'update', 'edit', 'delete', 'remove', 'bind', 'assign',

@@ -17,6 +17,7 @@ import com.platform.core.common.notification.NotificationResolvedEvent;
 import com.platform.core.common.result.PageResult;
 import com.platform.core.infrastructure.event.DomainEvent;
 import com.platform.core.infrastructure.event.EventPublisher;
+import com.platform.core.infrastructure.persistence.KeywordSearch;
 import com.platform.core.infrastructure.security.rbac.DataScopeDecision;
 import com.platform.core.infrastructure.security.rbac.DataScopeHelper;
 import com.platform.core.infrastructure.security.rbac.DataScopeResolver;
@@ -137,9 +138,7 @@ public class TaskService {
         LambdaQueryWrapper<TaskEntity> w = new LambdaQueryWrapper<TaskEntity>()
                 .eq(TaskEntity::getMark, 1)
                 .orderByDesc(TaskEntity::getCreateTime);
-        if (keyword != null && !keyword.isBlank()) {
-            w.like(TaskEntity::getTitle, keyword);
-        }
+        KeywordSearch.apply(w, keyword, "title");
         if (status != null) {
             w.eq(TaskEntity::getStatus, status);
         }
@@ -210,6 +209,7 @@ public class TaskService {
     @Transactional
     public void update(String id, TaskDto.UpdateRequest req) {
         TaskEntity t = loadVisibleOr404(id, DemoPermissions.TASK_UPDATE);
+        ConcurrentEdit.requireUnchanged(req.updateTime(), t.getUpdateTime());
         if (req.deptId() != null && !req.deptId().isBlank()) t.setDeptId(req.deptId());
         if (req.title() != null) t.setTitle(req.title());
         if (req.content() != null) t.setContent(req.content());

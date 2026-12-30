@@ -3,6 +3,7 @@ package com.platform.system.rbac.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.platform.core.common.result.PageResult;
+import com.platform.core.infrastructure.persistence.KeywordSearch;
 import com.platform.system.rbac.dto.PermissionDto;
 import com.platform.system.rbac.entity.PermissionEntity;
 import com.platform.system.rbac.mapper.PermissionMapper;
@@ -33,9 +34,7 @@ public class PermissionAdminService {
         Page<PermissionEntity> p = new Page<>(page, size);
         QueryWrapper<PermissionEntity> w = new QueryWrapper<PermissionEntity>()
                 .eq("mark", 1).orderByAsc("module", "code");
-        if (keyword != null && !keyword.isBlank()) {
-            w.and(q -> q.like("code", keyword).or().like("name", keyword));
-        }
+        KeywordSearch.apply(w, keyword, "code", "name");
         if (module != null && !module.isBlank()) {
             w.eq("module", module);
         }

@@ -10,6 +10,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,12 +26,15 @@ class DeptQueryServiceTest {
     @Mock DeptMapper deptMapper;
     @InjectMocks DeptQueryService service;
 
+    private static final OffsetDateTime SAVED = OffsetDateTime.parse("2026-01-01T00:00:00Z");
+
     private static DeptEntity dept(String id, String parentId, int status) {
         DeptEntity d = new DeptEntity();
         d.setId(id);
         d.setParentId(parentId);
         d.setCode(id);
         d.setStatus(status);
+        d.setUpdateTime(SAVED);
         return d;
     }
 
@@ -45,6 +49,7 @@ class DeptQueryServiceTest {
         DeptNode off = roots.getFirst().getChildren().getFirst();
         assertThat(off.getId()).isEqualTo("off");
         assertThat(off.getStatus()).isZero();
+        assertThat(off.getUpdateTime()).isEqualTo(SAVED);   // the edit form sends it back
         assertThat(off.getChildren()).extracting(DeptNode::getId).containsExactly("child");
     }
 

@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 @RestController
@@ -55,9 +56,8 @@ public class RoleAdminController {
     @PutMapping("/{id}")
     @RequiresPermission(SystemPermissions.ROLE_UPDATE)
     @OpLog(module = "system", action = "role.update", targetType = "role")
-    public JsonResult<Void> update(@PathVariable String id, @Valid @RequestBody RoleDto.UpdateRequest req) {
-        service.update(id, req);
-        return JsonResult.ok();
+    public JsonResult<OffsetDateTime> update(@PathVariable String id, @Valid @RequestBody RoleDto.UpdateRequest req) {
+        return JsonResult.ok(service.update(id, req));
     }
 
     @DeleteMapping("/{id}")

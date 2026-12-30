@@ -11,6 +11,7 @@ import { Check } from 'lucide-vue-next'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { toast } from '@/composables/useToast'
 import { useDict } from '@/composables/useDict'
+import { isForbidden } from '@/lib/forbidden'
 import { isValidEmail } from '@/lib/validators'
 import { addUserApi, updateUserApi, getUserRolesApi, assignUserRolesApi } from '@/services/user'
 import { getRoleListApi } from '@/services/role'
@@ -24,10 +25,11 @@ const props = defineProps({
   open: Boolean,
   user: { type: Object, default: null }
 })
-const emit = defineEmits(['update:open', 'saved'])
+const emit = defineEmits(['update:open', 'saved', 'conflict'])
 
-/** The user being saved; `id` is null until a new one has been created. A new object per
- * opening, so a save still running from an earlier one cannot set the id of this form. */
+/** The user being saved; `id` is null until a new one has been created. `updateTime` is the
+ * version the form was loaded with, then the one its own save wrote. A new object per
+ * opening, so a save still running from an earlier one cannot change this form's. */
 const target = ref({ id: null })
 const isEdit = computed(() => !!target.value.id)
 // Protected admins (built-in admin / tenant SUPER_ADMIN) never reach this
@@ -122,7 +124,7 @@ const startLoad = useLatestRequest()
 watch(() => props.open, async (open) => {
   const isLatest = startLoad()
   if (!open) return
-  target.value = { id: props.user?.id ?? null }
+  target.value = { id: props.user?.id ?? null, updateTime: props.user?.updateTime }
   Object.assign(form, {
     username: props.user?.username || '',
     password: '',
@@ -140,16 +142,19 @@ watch(() => props.open, async (open) => {
   scopeByRole.value = {}
   roleLoadFailed.value = false
   rolesLoading.value = !!props.user
+  // Not being allowed to read a list is how the administrator set it up, not a failure.
   try {
     const r = await getRoleListApi({ page: 1, size: 100 })
     if (!isLatest()) return
     if (r.data.code === 0) allRoles.value = r.data.data.records || []
-  } catch { /* ignore */ }
+    else if (!isForbidden(r)) toast.error(r.data.msg || t('common.message.loadFailed'))
+  } catch (e) { if (isLatest() && !isForbidden(e)) toast.error(e.message) }
   try {
     const r = await getDeptTreeApi()
     if (!isLatest()) return
     if (r.data.code === 0) deptTree.value = r.data.data || []
-  } catch { /* ignore — already-selected departments are kept as they are */ }
+    else if (!isForbidden(r)) toast.error(r.data.msg || t('common.message.loadFailed'))
+  } catch (e) { if (isLatest() && !isForbidden(e)) toast.error(e.message) }   // already-selected departments are kept as they are
   if (isLatest() && props.user) {
     try {
       const r = await getUserRolesApi(props.user.id)
@@ -211,9 +216,17 @@ async function save() {
   try {
     if (user.id) {
       // userNo は採番（read-only）なので update body に含めない。
-      const body = { email: form.email, displayName: form.displayName, deptId: form.deptId, status: form.status }
+      const body = {
+        email: form.email, displayName: form.displayName, deptId: form.deptId, status: form.status,
+        updateTime: user.updateTime
+      }
       const r = await updateUserApi(user.id, body)
-      if (r.data.code !== 0) { toast.error(r.data.msg || t('user.edit.message.updateFailed')); return }
+      if (r.data.code !== 0) {
+        toast.error(r.data.msg || t('user.edit.message.updateFailed'))
+        if (r.data.code === 702) emit('conflict')
+        return
+      }
+      user.updateTime = r.data.data
     } else {
       // 新規時も userNo は送らない（送っても backend が無視するが、明示的に DTO 合わせ）。
       // INVITE モードでは password は無視されるが念のため空文字を送る（DTO 上 optional）。
@@ -230,8 +243,9 @@ async function save() {
       if (r.data.code !== 0) { toast.error(r.data.msg || t('user.edit.message.createFailed')); return }
       // If the role assignment below fails, the drawer stays open and saving again updates this user.
       user.id = r.data.data
-      emit('saved')
     }
+    // Before the roles: if assigning them fails, the list must hold what was just written.
+    emit('saved')
     const r2 = await assignUserRolesApi(user.id, assignments)
     if (r2.data.code !== 0) { toast.error(r2.data.msg || t('user.edit.message.assignRolesFailed')); return }
     toast.success(t('common.message.saveSuccessful'))

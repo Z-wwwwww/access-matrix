@@ -14,6 +14,7 @@ import com.platform.core.common.result.PageResult;
 import com.platform.core.infrastructure.config.properties.AppMailProperties;
 import com.platform.core.infrastructure.mail.MailService;
 import com.platform.core.infrastructure.numbering.NumberingService;
+import com.platform.core.infrastructure.persistence.KeywordSearch;
 import com.platform.system.auth.service.SessionTerminationService;
 import com.platform.core.infrastructure.security.PasswordPolicyService;
 import com.platform.core.infrastructure.security.TempPasswords;
@@ -21,6 +22,7 @@ import com.platform.core.infrastructure.security.keycloak.KeycloakUserService;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
 import com.platform.system.auth.service.InviteTokenService;
+import com.platform.system.auth.service.PasswordResetTokenService;
 import com.platform.system.dict.builtin.DataScopeDict;
 import com.platform.system.rbac.dto.UserDto;
 import com.platform.system.rbac.entity.DeptEntity;
@@ -34,6 +36,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -63,6 +66,7 @@ public class UserAdminService {
     private final GrantCeiling ceiling;
     private final SessionTerminationService sessionTermination;
     private final NumberingService numberingService;
+    private final PasswordResetTokenService resetTokens;
     // The following four are only wired when app.security.mode=oidc (the
     // beans are @ConditionalOnProperty). ObjectProvider keeps this service
     // bootable in non-OIDC modes — create(...) checks for null before using.
@@ -82,6 +86,7 @@ public class UserAdminService {
                             GrantCeiling ceiling,
                             SessionTerminationService sessionTermination,
                             NumberingService numberingService,
+                            PasswordResetTokenService resetTokens,
                             ObjectProvider<KeycloakUserService> keycloakProvider,
                             ObjectProvider<InviteTokenService> inviteProvider,
                             ObjectProvider<MailService> mailProvider,
@@ -97,6 +102,7 @@ public class UserAdminService {
         this.ceiling = ceiling;
         this.sessionTermination = sessionTermination;
         this.numberingService = numberingService;
+        this.resetTokens = resetTokens;
         this.keycloakProvider = keycloakProvider;
         this.inviteProvider = inviteProvider;
         this.mailProvider = mailProvider;
@@ -106,9 +112,7 @@ public class UserAdminService {
     public PageResult<UserDto.View> list(long page, long size, String keyword, String deptId, String roleId) {
         Page<UserEntity> p = new Page<>(page, size);
         QueryWrapper<UserEntity> w = new QueryWrapper<UserEntity>().eq("mark", 1).orderByDesc("create_time");
-        if (keyword != null && !keyword.isBlank()) {
-            w.and(q -> q.like("username", keyword).or().like("email", keyword).or().like("display_name", keyword));
-        }
+        KeywordSearch.apply(w, keyword, "username", "email", "display_name");
         if (deptId != null && !deptId.isBlank()) {
             w.eq("dept_id", deptId);
         }
@@ -325,15 +329,16 @@ public class UserAdminService {
         }
         UserEntity u = require(me);
         assertEmailAvailable(req.email(), me);
-        syncKeycloakProfile(u, req.email(), req.displayName());
+        syncKeycloakProfile(u, u.getEmail(), req.email(), req.displayName());
         if (req.email() != null) u.setEmail(blankToNull(req.email()));
         if (req.displayName() != null) u.setDisplayName(req.displayName());
         ConcurrentEdit.requireApplied(userMapper.updateById(u));
         cacheService.evictUser(me);
     }
 
+    /** @return the user's new {@code updateTime}: the drawer stays open when assigning roles after this fails */
     @Transactional
-    public void update(String id, UserDto.UpdateRequest req) {
+    public OffsetDateTime update(String id, UserDto.UpdateRequest req) {
         assertNotSelf(id);
         UserEntity u = require(id);
         // Protected admins (built-in admin / tenant SUPER_ADMIN) are fully
@@ -342,8 +347,9 @@ public class UserAdminService {
         // contact info via the Profile page (updateOwnProfile); structural
         // fields (dept / status / roles) never change through any path.
         assertNotProtectedAdmin(u);
+        ConcurrentEdit.requireUnchanged(req.updateTime(), u.getUpdateTime());
         assertEmailAvailable(req.email(), id);
-        syncKeycloakProfile(u, req.email(), req.displayName());
+        String previousEmail = u.getEmail();
         if (req.email() != null) u.setEmail(blankToNull(req.email()));
         // userNo は採番（read-only）。クライアントから来ても無視（DTO にも無い）。
         if (req.displayName() != null) u.setDisplayName(req.displayName());
@@ -354,7 +360,11 @@ public class UserAdminService {
             statusChanged = !req.status().equals(u.getStatus());
             u.setStatus(req.status());
         }
-        save(u, statusChanged);
+        // Row first: a save that lost the race must not reach Keycloak, and a Keycloak failure rolls the row back.
+        ConcurrentEdit.requireApplied(userMapper.updateById(u));
+        syncKeycloakProfile(u, previousEmail, req.email(), req.displayName());
+        afterSave(u, statusChanged);
+        return u.getUpdateTime();
     }
 
     @Transactional
@@ -370,6 +380,11 @@ public class UserAdminService {
                 new UpdateWrapper<UserRoleEntity>().eq("user_id", id).eq("mark", 1)
                         .set("mark", 0).set("update_user", "system"));
         clearAssignmentDepts(id);
+        // Links already mailed to the user must stop working too.
+        String tenantId = RequestContext.tenantIdOrDefault();
+        InviteTokenService invites = inviteProvider.getIfAvailable();
+        if (invites != null) invites.closeOpen(tenantId, id);
+        resetTokens.closeOpen(tenantId, id);
         cacheService.evictUser(id);
         // Any access token still in flight must die — without this kick a
         // deleted user could keep hitting /menu/me etc. until their token
@@ -383,7 +398,7 @@ public class UserAdminService {
         KeycloakUserService keycloak = keycloakProvider.getIfAvailable();
         if (keycloak != null && u.getKeycloakId() != null && !u.getKeycloakId().isBlank()) {
             try {
-                keycloak.deleteUser(RequestContext.tenantIdOrDefault(), u.getKeycloakId());
+                keycloak.deleteUser(tenantId, u.getKeycloakId());
             } catch (RuntimeException e) {
                 org.slf4j.LoggerFactory.getLogger(UserAdminService.class)
                         .warn("[user] soft-deleted {} but KC delete failed (kcId={}): {}",
@@ -673,15 +688,15 @@ public class UserAdminService {
         UserEntity u = require(userId);
         assertNotProtectedAdmin(u);
         u.setStatus(status);
-        save(u, true);
+        ConcurrentEdit.requireApplied(userMapper.updateById(u));
+        afterSave(u, true);
     }
 
     /**
-     * Write the row and, when its enabled state was set, make tokens and the
-     * Keycloak user follow (a DB status=0 alone does NOT stop SSO).
+     * Drop the cached permissions and, when the enabled state was set, make tokens and
+     * the Keycloak user follow (a DB status=0 alone does NOT stop SSO).
      */
-    private void save(UserEntity u, boolean applyStatus) {
-        ConcurrentEdit.requireApplied(userMapper.updateById(u));
+    private void afterSave(UserEntity u, boolean applyStatus) {
         cacheService.evictUser(u.getId());
         if (applyStatus) {
             sessionTermination.applyEnabled(u.getId(), u.getStatus() == CommonStatus.ENABLED.code());
@@ -741,15 +756,15 @@ public class UserAdminService {
      * OLD values — its account console shows them, and worse, the
      * "forgot password" flow mails the OLD address.
      *
-     * <p>Called BEFORE the local write, KC-first like {@code create}: a KC
-     * failure propagates (mapped to {@code error.keycloak.operationFailed})
-     * and the DB row stays untouched, so the two never diverge. No-op when
-     * KC is off, the row has no Keycloak link, or no field is set or cleared.
+     * <p>A KC failure propagates (mapped to {@code error.keycloak.operationFailed})
+     * and the DB row stays untouched — not written yet, or rolled back with the
+     * caller's transaction — so the two never diverge. No-op when KC is off, the
+     * row has no Keycloak link, or no field is set or cleared.
      */
-    private void syncKeycloakProfile(UserEntity u, String email, String displayName) {
+    private void syncKeycloakProfile(UserEntity u, String previousEmail, String email, String displayName) {
         boolean hasEmail   = email != null && !email.isBlank();
         boolean hasDisplay = displayName != null && !displayName.isBlank();
-        boolean clearsEmail = email != null && !hasEmail && blankToNull(u.getEmail()) != null;
+        boolean clearsEmail = email != null && !hasEmail && blankToNull(previousEmail) != null;
         if (!hasEmail && !hasDisplay && !clearsEmail) return;
         KeycloakUserService keycloak = keycloakProvider.getIfAvailable();
         if (keycloak == null || u.getKeycloakId() == null || u.getKeycloakId().isBlank()) return;
@@ -771,7 +786,8 @@ public class UserAdminService {
         return new UserDto.View(
                 u.getId(), u.getUsername(), u.getEmail(),
                 u.getUserNo(), u.getDisplayName(), u.getDeptId(),
-                u.getStatus(), isBuiltInAdmin(u), superAdminIds.contains(u.getId()));
+                u.getStatus(), isBuiltInAdmin(u), superAdminIds.contains(u.getId()),
+                u.getUpdateTime());
     }
 
     /**

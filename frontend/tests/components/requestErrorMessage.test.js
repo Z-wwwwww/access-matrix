@@ -21,6 +21,7 @@ vi.mock('@/lang', () => ({
 vi.mock('@/utils/tenant', () => ({ currentTenant: () => 'demo' }))
 
 import request from '@/services/request'
+import { isForbidden } from '@/lib/forbidden'
 
 /**
  * A 4xx must reach the caller as the SERVER's message, not as axios's
@@ -82,6 +83,19 @@ describe('request interceptor — error messages reaching the caller', () => {
     respondWith(500, { code: 500, msg: 'Internal server error' })
 
     await expect(request.get('/admin/user/list')).rejects.toThrow('Internal server error')
+  })
+
+  it('a missing permission stays recognisable in both forms the server uses', async () => {
+    respondWith(403, { code: 403, msg: 'Forbidden' })
+    expect(isForbidden(await request.get('/admin/dept/tree').catch((e) => e))).toBe(true)
+    respondWith(500, { code: 500, msg: 'Internal server error' })
+    expect(isForbidden(await request.get('/admin/dept/tree').catch((e) => e))).toBe(false)
+
+    const answer = (code) => async (config) => ({ status: 200, data: { code, msg: 'x' }, headers: {}, config })
+    request.defaults.adapter = answer(403)
+    expect(isForbidden(await request.get('/admin/dept/tree'))).toBe(true)
+    request.defaults.adapter = answer(500)
+    expect(isForbidden(await request.get('/admin/dept/tree'))).toBe(false)
   })
 
   it('falls back to a readable message when the body carries none', async () => {

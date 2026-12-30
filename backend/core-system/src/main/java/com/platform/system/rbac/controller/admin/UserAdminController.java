@@ -10,6 +10,7 @@ import com.platform.system.security.SystemPermissions;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 @RestController
@@ -49,9 +50,8 @@ public class UserAdminController {
     @PutMapping("/{id}")
     @RequiresPermission(SystemPermissions.USER_UPDATE)
     @OpLog(module = "system", action = "user.update", targetType = "user")
-    public JsonResult<Void> update(@PathVariable String id, @Valid @RequestBody UserDto.UpdateRequest req) {
-        service.update(id, req);
-        return JsonResult.ok();
+    public JsonResult<OffsetDateTime> update(@PathVariable String id, @Valid @RequestBody UserDto.UpdateRequest req) {
+        return JsonResult.ok(service.update(id, req));
     }
 
     @DeleteMapping("/{id}")

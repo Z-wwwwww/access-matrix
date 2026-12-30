@@ -48,7 +48,9 @@ public final class TaskDto {
             Integer priority,
             @Size(max = ULID_LEN) String assigneeUserId,
             LocalDate dueDate,
-            Boolean clearDueDate) {}
+            Boolean clearDueDate,
+            // The version the form was loaded with, null = not checked (ConcurrentEdit.requireUnchanged).
+            OffsetDateTime updateTime) {}
 
     /**
      * Read view returned by {@code /demo/task/list} and {@code /demo/task/{id}}.

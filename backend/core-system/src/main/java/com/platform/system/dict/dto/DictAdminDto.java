@@ -4,6 +4,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+import java.time.OffsetDateTime;
 import java.util.Map;
 
 /**
@@ -22,7 +23,8 @@ public final class DictAdminDto {
             Map<String, String> nameI18n,
             Integer builtin,
             String remark,
-            Integer itemCount) {}
+            Integer itemCount,
+            OffsetDateTime updateTime) {}
 
     public record TypeCreateRequest(
             @NotBlank @Size(max = 64)
@@ -34,7 +36,9 @@ public final class DictAdminDto {
     /** {@code null} = unchanged; {@code ""} / an empty map clears the field. */
     public record TypeUpdateRequest(
             Map<String, String> nameI18n,
-            @Size(max = 255) String remark) {}
+            @Size(max = 255) String remark,
+            // The version the form was loaded with, null = not checked (ConcurrentEdit.requireUnchanged).
+            OffsetDateTime updateTime) {}
 
     // ── dict item ────────────────────────────────────────────────────
 
@@ -45,7 +49,8 @@ public final class DictAdminDto {
             Map<String, String> labelI18n,
             Integer sortNo,
             String cssClass,
-            Integer status) {}
+            Integer status,
+            OffsetDateTime updateTime) {}
 
     public record ItemCreateRequest(
             @NotBlank @Size(max = 64) String itemValue,
@@ -62,5 +67,7 @@ public final class DictAdminDto {
             Map<String, String> labelI18n,
             Integer sortNo,
             @Size(max = 64) String cssClass,
-            Integer status) {}
+            Integer status,
+            // The version the form was loaded with, null = not checked (ConcurrentEdit.requireUnchanged).
+            OffsetDateTime updateTime) {}
 }

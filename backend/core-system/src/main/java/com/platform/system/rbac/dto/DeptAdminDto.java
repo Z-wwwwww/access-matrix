@@ -4,6 +4,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+import java.time.OffsetDateTime;
+
 public final class DeptAdminDto {
 
     private DeptAdminDto() {}
@@ -44,5 +46,7 @@ public final class DeptAdminDto {
             @Size(max = 128) String name,
             Integer sortOrder,
             String leaderUserId,
-            Integer status) {}
+            Integer status,
+            // The version the form was loaded with, null = not checked (ConcurrentEdit.requireUnchanged).
+            OffsetDateTime updateTime) {}
 }

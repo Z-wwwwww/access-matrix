@@ -15,6 +15,7 @@ import com.platform.core.infrastructure.security.keycloak.KeycloakUserService;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
 import com.platform.system.auth.service.InviteTokenService;
+import com.platform.system.auth.service.PasswordResetTokenService;
 import com.platform.system.rbac.dto.UserDto;
 import com.platform.system.rbac.entity.UserRoleDeptEntity;
 import com.platform.system.rbac.entity.UserRoleEntity;
@@ -30,7 +31,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
 
@@ -72,6 +75,7 @@ class UserAdminServiceTest {
     @Mock GrantCeiling ceiling;
     @Mock SessionTerminationService sessionTermination;
     @Mock NumberingService numberingService;
+    @Mock PasswordResetTokenService resetTokens;
     // ObjectProvider mocks for the three OIDC-conditional beans + the mail
     // properties record. Default behaviour: getIfAvailable() returns null,
     // meaning the legacy / non-OIDC code path runs (no Keycloak side-effects,
@@ -90,7 +94,7 @@ class UserAdminServiceTest {
         // can shuffle them between slots (the keycloak slot silently getting the
         // invite provider, etc.). Explicit args pin each provider to its slot.
         service = new UserAdminService(userMapper, userRoleMapper, userRoleDeptMapper, deptMapper, roleLookup, encoder,
-                passwordPolicy, cacheService, ceiling, sessionTermination, numberingService,
+                passwordPolicy, cacheService, ceiling, sessionTermination, numberingService, resetTokens,
                 keycloakProvider, inviteProvider, mailProvider, mailProps);
         RequestContext.set("acme", "tester", "tester", Locale.JAPAN, "trace-1");
         // Tests run as tenant=acme; pre-refactor stubs used the constant
@@ -224,6 +228,19 @@ class UserAdminServiceTest {
     }
 
     @Test
+    void delete_closesTheUsersOpenInviteAndResetLinks() {
+        InviteTokenService invites = org.mockito.Mockito.mock(InviteTokenService.class);
+        when(inviteProvider.getIfAvailable()).thenReturn(invites);
+        when(userMapper.selectById("u1")).thenReturn(user("u1", "alice"));
+        when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(null);
+
+        service.delete("u1");
+
+        verify(invites).closeOpen("acme", "u1");
+        verify(resetTokens).closeOpen("acme", "u1");
+    }
+
+    @Test
     void delete_refusesBuiltInAdmin() {
         when(userMapper.selectById("u1")).thenReturn(builtInAdmin());
 
@@ -246,7 +263,7 @@ class UserAdminServiceTest {
         when(userMapper.selectById("u1")).thenReturn(builtInAdmin());
 
         assertThatThrownBy(() -> service.update("u1", new UserDto.UpdateRequest(
-                "admin-new@platform.local", "Local Admin", null, null)))
+                "admin-new@platform.local", "Local Admin", null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.user.adminProtected");
 
@@ -262,7 +279,7 @@ class UserAdminServiceTest {
         when(userRoleMapper.existsActiveLink("u1", BuiltInRoles.SUPER_ADMIN_ID, "acme")).thenReturn(1);
 
         assertThatThrownBy(() -> service.update("u1", new UserDto.UpdateRequest(
-                "owner-new@example.com", null, null, null)))
+                "owner-new@example.com", null, null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.user.adminProtected");
 
@@ -353,17 +370,16 @@ class UserAdminServiceTest {
         when(keycloakProvider.getIfAvailable()).thenReturn(kc);
 
         service.update("u1", new UserDto.UpdateRequest(
-                "alice-new@example.com", "Alice New", null, null));
+                "alice-new@example.com", "Alice New", null, null, null));
 
         verify(kc).updateProfile("acme", "kc-1", "alice-new@example.com", "Alice New");
         verify(userMapper).updateById(u);
     }
 
     @Test
-    void update_keycloakFailureLeavesDbUntouched() {
-        // KC-first ordering (same as create): if the KC mirror fails, the
-        // local row must NOT be written — otherwise DB and KC diverge and
-        // the operator gets no signal.
+    void update_keycloakFailurePropagates_soTheRowRollsBack() throws Exception {
+        // Swallowed, or outside a transaction, the row would stay written: DB and
+        // KC diverge and the operator gets no signal.
         UserEntity u = user("u1", "alice");
         u.setKeycloakId("kc-1");
         when(userMapper.selectById("u1")).thenReturn(u);
@@ -374,10 +390,11 @@ class UserAdminServiceTest {
                 .when(kc).updateProfile(anyString(), anyString(), any(), any());
 
         assertThatThrownBy(() -> service.update("u1", new UserDto.UpdateRequest(
-                "alice-new@example.com", null, null, null)))
+                "alice-new@example.com", null, null, null, null)))
                 .isInstanceOf(KeycloakUserService.KeycloakOperationException.class);
 
-        verify(userMapper, never()).updateById(any(UserEntity.class));
+        assertThat(UserAdminService.class.getMethod("update", String.class, UserDto.UpdateRequest.class)
+                .isAnnotationPresent(Transactional.class)).isTrue();
     }
 
     @Test
@@ -393,7 +410,7 @@ class UserAdminServiceTest {
         when(userMapper.selectCount(any())).thenReturn(1L);
 
         assertThatThrownBy(() -> service.update("u1", new UserDto.UpdateRequest(
-                "taken@example.com", null, null, null)))
+                "taken@example.com", null, null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.user.emailExists");
 
@@ -477,7 +494,7 @@ class UserAdminServiceTest {
     void update_disabling_hasTheSameEffectsAsTheToggle() {
         editable("u1");
 
-        service.update("u1", new UserDto.UpdateRequest(null, null, null, 0));
+        service.update("u1", new UserDto.UpdateRequest(null, null, null, 0, null));
 
         verify(sessionTermination).applyEnabled("u1", false);
         verify(cacheService).evictUser("u1");
@@ -487,7 +504,7 @@ class UserAdminServiceTest {
     void update_enabling_reEnablesTheKeycloakUser() {
         editable("u1").setStatus(0);
 
-        service.update("u1", new UserDto.UpdateRequest(null, null, null, 1));
+        service.update("u1", new UserDto.UpdateRequest(null, null, null, 1, null));
 
         verify(sessionTermination).applyEnabled("u1", true);
     }
@@ -497,21 +514,21 @@ class UserAdminServiceTest {
         editable("u1");
 
         // The form always sends the status, whatever was edited.
-        service.update("u1", new UserDto.UpdateRequest(null, "Alice New", null, 1));
+        service.update("u1", new UserDto.UpdateRequest(null, "Alice New", null, 1, null));
 
         org.mockito.Mockito.verifyNoInteractions(sessionTermination);
     }
 
     @Test
-    void update_thatLostARace_doesNotEndTheSession() {
+    void update_thatLostARace_touchesNeitherSessionNorKeycloak() {
         editable("u1");
         when(userMapper.updateById(any(UserEntity.class))).thenReturn(0);
 
-        assertThatThrownBy(() -> service.update("u1", new UserDto.UpdateRequest(null, null, null, 0)))
+        assertThatThrownBy(() -> service.update("u1", new UserDto.UpdateRequest(null, "Alice New", null, 0, null)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("error.common.concurrentEdit");
 
-        org.mockito.Mockito.verifyNoInteractions(sessionTermination);
+        org.mockito.Mockito.verifyNoInteractions(sessionTermination, keycloakProvider);
     }
 
     // ─── blank e-mail / department = no value = NULL ────────────────────
@@ -556,11 +573,11 @@ class UserAdminServiceTest {
     void update_nullLeavesEmailAndDept_blankClearsThem() {
         UserEntity u = editable("u1");
 
-        service.update("u1", new UserDto.UpdateRequest(null, null, null, null));
+        service.update("u1", new UserDto.UpdateRequest(null, null, null, null, null));
         assertThat(u.getEmail()).isEqualTo("alice@example.com");
         assertThat(u.getDeptId()).isEqualTo("d1");
 
-        service.update("u1", new UserDto.UpdateRequest("", null, "", null));
+        service.update("u1", new UserDto.UpdateRequest("", null, "", null, null));
         assertThat(u.getEmail()).isNull();
         assertThat(u.getDeptId()).isNull();
     }
@@ -571,7 +588,7 @@ class UserAdminServiceTest {
         KeycloakUserService kc = org.mockito.Mockito.mock(KeycloakUserService.class);
         when(keycloakProvider.getIfAvailable()).thenReturn(kc);
 
-        service.update("u1", new UserDto.UpdateRequest("", null, null, null));
+        service.update("u1", new UserDto.UpdateRequest("", null, null, null, null));
 
         // "" is what Keycloak reads as "remove"; it ignores a null.
         verify(kc).updateEmail("acme", "kc-1", "");
@@ -582,7 +599,7 @@ class UserAdminServiceTest {
     void update_blankEmailOfAUserWithoutOne_doesNotCallKeycloak() {
         editable("u1").setEmail(null);
 
-        service.update("u1", new UserDto.UpdateRequest("", null, null, null));
+        service.update("u1", new UserDto.UpdateRequest("", null, null, null, null));
 
         verify(keycloakProvider, never()).getIfAvailable();
     }
@@ -989,5 +1006,52 @@ class UserAdminServiceTest {
 
         verify(userRoleMapper, never()).update(any(), any());
         verify(userRoleMapper, never()).insert(any(UserRoleEntity.class));
+    }
+
+    // ─── the version the form was loaded with ───────────────────────────
+
+    private static final OffsetDateTime STORED = OffsetDateTime.parse("2026-01-01T00:00:00.123456Z");
+
+    private static UserDto.UpdateRequest rename(OffsetDateTime loaded) {
+        return new UserDto.UpdateRequest("alice-new@example.com", "Alice New", null, 0, loaded);
+    }
+
+    @Test
+    void update_onAnOutdatedForm_isRefused_andNothingHappens() {
+        editable("u1").setUpdateTime(STORED);
+
+        assertThatThrownBy(() -> service.update("u1", rename(STORED.minusSeconds(1))))
+                .hasMessage("error.common.concurrentEdit");
+
+        verify(userMapper, never()).updateById(any(UserEntity.class));
+        org.mockito.Mockito.verifyNoInteractions(keycloakProvider, sessionTermination, cacheService, mailProvider);
+    }
+
+    @Test
+    void update_withTheLoadedVersion_orNone_isSaved() {
+        UserEntity u = editable("u1");
+        u.setUpdateTime(STORED);
+        assertThat(service.get("u1").updateTime()).isEqualTo(STORED);
+
+        service.update("u1", rename(STORED));
+        service.update("u1", rename(null));
+
+        verify(userMapper, times(2)).updateById(u);
+    }
+
+    /** The drawer stays open when assigning roles after the PUT fails; its retry must not look outdated. */
+    @Test
+    void update_answersTheVersionOfTheNextSave() {
+        UserEntity u = editable("u1");
+        u.setUpdateTime(STORED);
+        when(userMapper.updateById(u)).thenAnswer(inv -> {
+            u.setUpdateTime(STORED.plusSeconds(5));   // what MyBatis-Plus leaves on the entity: UpdateByIdTest
+            return 1;
+        });
+
+        OffsetDateTime next = service.update("u1", rename(STORED));
+
+        assertThat(next).isEqualTo(STORED.plusSeconds(5));
+        service.update("u1", rename(next));
     }
 }

@@ -16,6 +16,7 @@ import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useMenuTitle } from '@/composables/useMenuTitle'
 import { useDict } from '@/composables/useDict'
 import { usePermission } from '@/composables/usePermission'
+import { isForbidden } from '@/lib/forbidden'
 import {
   addRoleApi, updateRoleApi,
   getRolePermissionsApi, bindRolePermissionsApi,
@@ -33,11 +34,12 @@ const props = defineProps({
   open: Boolean,
   role: { type: Object, default: null }
 })
-const emit = defineEmits(['update:open', 'saved'])
+const emit = defineEmits(['update:open', 'saved', 'conflict'])
 
 /**
- * The role being saved; `id` is null until a new one has been created. A new object per
- * opening, so a save still running from an earlier one cannot set the id of this form.
+ * The role being saved; `id` is null until a new one has been created. `updateTime` is the
+ * version the form was loaded with, then the one its own save wrote. A new object per
+ * opening, so a save still running from an earlier one cannot change this form's.
  */
 const target = ref({ id: null })
 const isEdit = computed(() => !!target.value.id)
@@ -109,7 +111,7 @@ const startLoad = useLatestRequest()
 watch(() => props.open, async (open) => {
   const isLatest = startLoad()
   if (!open) return
-  target.value = { id: props.role?.id ?? null }
+  target.value = { id: props.role?.id ?? null, updateTime: props.role?.updateTime }
   tab.value = 'perms'
   Object.assign(form, {
     name: props.role?.name || '',
@@ -165,6 +167,9 @@ watch(() => props.open, async (open) => {
   } else {
     console.warn('[RoleEdit] 部署ツリーの取得に失敗:', dRes.reason || dRes.value?.data?.msg)
   }
+  // Not being allowed to read a list is how the administrator set it up, not a failure.
+  const failed = [pRes, mRes, dRes].map((r) => r.reason || r.value).find((r) => r.data?.code !== 0 && !isForbidden(r))
+  if (failed) toast.error(failed.message || failed.data?.msg || t('common.message.loadFailed'))
 
   if (props.role) {
     const [p, m, d] = await Promise.allSettled([
@@ -380,15 +385,21 @@ async function save() {
   saving.value = true
   try {
     if (role.id) {
-      const r = await updateRoleApi(role.id, body)
-      if (r.data.code !== 0) { toast.error(r.data.msg || t('role.edit.message.updateFailed')); return }
+      const r = await updateRoleApi(role.id, { ...body, updateTime: role.updateTime })
+      if (r.data.code !== 0) {
+        toast.error(r.data.msg || t('role.edit.message.updateFailed'))
+        if (r.data.code === 702) emit('conflict')
+        return
+      }
+      role.updateTime = r.data.data
     } else {
       const r = await addRoleApi(body)
       if (r.data.code !== 0) { toast.error(r.data.msg || t('role.edit.message.createFailed')); return }
       // If a bind below fails, the drawer stays open and saving again updates this role.
       role.id = r.data.data
-      emit('saved')
     }
+    // Before the binds: if one fails, the list must hold what was just written.
+    emit('saved')
     // The three bind calls' response codes MUST be checked. request.js only
     // rejects on code 401 and 700 — every other business code RESOLVES, so a
     // NOT_FOUND (404, e.g. the role was deleted while this drawer was open),

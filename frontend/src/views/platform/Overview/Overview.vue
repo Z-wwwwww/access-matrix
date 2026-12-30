@@ -206,6 +206,11 @@ async function fetchAll() {
         ['breakglass', S.breakGlass7d]
       ])
     }
+    const failed = [sRes, dRes].find((r) => r.data.code !== 0)
+    if (failed) {   // not loaded: a missing part would read 0, like a real figure
+      toast.error(failed.data.msg || t('common.message.loadFailed'))
+      return
+    }
     updatedAt.value = nowJST().format('YYYY/MM/DD HH:mm')
     loaded.value = true
   } catch (e) {

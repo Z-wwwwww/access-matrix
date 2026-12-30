@@ -13,7 +13,7 @@ import {
   Pencil, LifeBuoy, Send, Pause, Play, Trash2
 } from 'lucide-vue-next'
 import {
-  listTenantsApi, getTenantStatsApi,
+  listTenantsApi, getTenantStatsApi, getTenantApi,
   suspendTenantApi, resumeTenantApi,
   startSupportSessionApi, resendInviteApi
 } from '@/services/tenant'
@@ -184,7 +184,20 @@ function resetSearch() {
 
 // ── Action handlers (unchanged behaviour) ─────────────────────────────────
 function openCreate() { showCreate.value = true }
-function openEdit(row) { editTarget.value = row }
+// Read again: the detail drawer, and a list that is still reloading, hold the row as it was before
+// the caller's own last change. A form filled from that would be refused as outdated.
+const startEditRequest = useLatestRequest()
+async function openEdit(row) {
+  const isLatest = startEditRequest()
+  try {
+    const res = await getTenantApi(row.id)
+    if (!isLatest()) return
+    if (res.data.code === 0) editTarget.value = res.data.data
+    else toast.error(res.data.msg || t('platform.tenant.message.loadFailed'))
+  } catch (e) {
+    if (isLatest()) toast.error(e.message)
+  }
+}
 function openHardDelete(row) { hardDeleteTarget.value = row }
 function openSupportSession(row) { supportTarget.value = row }
 function openResendInvite(row) { resendTarget.value = row }
@@ -570,7 +583,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
     <!-- ── Dialogs ───────────────────────────────────────────────────── -->
     <TenantCreate v-model:open="showCreate" @saved="refreshAll" />
-    <TenantEdit :row="editTarget" @close="editTarget = null" @saved="() => { editTarget = null; refreshAll() }" />
+    <TenantEdit :row="editTarget" @close="editTarget = null" @saved="() => { editTarget = null; refreshAll() }" @conflict="refreshAll" />
     <TenantSupportSession :row="supportTarget" :submitting="submitting" @close="supportTarget = null" @start="handleSupportSession" />
     <TenantHardDelete :row="hardDeleteTarget" @close="hardDeleteTarget = null"
                       @deleted="() => { hardDeleteTarget = null; drawerTenant = null; refreshAll() }" />

@@ -27,14 +27,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -81,7 +84,7 @@ class RoleAdminServiceCeilingTest {
     }
 
     private static RoleDto.UpdateRequest update(Integer scope, Integer status) {
-        return new RoleDto.UpdateRequest(null, null, scope, null, status);
+        return new RoleDto.UpdateRequest(null, null, scope, null, status, null);
     }
 
     @Test
@@ -161,5 +164,50 @@ class RoleAdminServiceCeilingTest {
         doThrow(REFUSED).when(ceiling).assertCanAddDepts(role, Set.of("d1"));
         assertThatThrownBy(() -> service.bindDepts("r1", List.of("d1"))).isSameAs(REFUSED);
         verify(roleDeptMapper).insert(any(RoleDeptEntity.class));   // the first call only
+    }
+
+    // ─── the version the form was loaded with ───────────────────────────
+
+    private static final OffsetDateTime STORED = OffsetDateTime.parse("2026-01-01T00:00:00.123456Z");
+
+    private static RoleDto.UpdateRequest describe(OffsetDateTime loaded) {
+        return new RoleDto.UpdateRequest(null, "new text", null, null, null, loaded);
+    }
+
+    @Test
+    void anOutdatedForm_isRefused_andNothingWritten() {
+        role.setUpdateTime(STORED);
+
+        assertThatThrownBy(() -> service.update("r1", describe(STORED.minusSeconds(1))))
+                .hasMessage("error.common.concurrentEdit");
+
+        verify(roleMapper, never()).updateById(any(RoleEntity.class));
+        verify(cacheService, never()).evictRole(any());
+    }
+
+    @Test
+    void theLoadedVersion_orNone_isSaved() {
+        role.setUpdateTime(STORED);
+        assertThat(service.get("r1").updateTime()).isEqualTo(STORED);
+
+        service.update("r1", describe(STORED));
+        service.update("r1", describe(null));
+
+        verify(roleMapper, times(2)).updateById(role);
+    }
+
+    /** The drawer stays open when a binding after the PUT fails; its retry must not look outdated. */
+    @Test
+    void theAnswerIsTheVersionOfTheNextSave() {
+        role.setUpdateTime(STORED);
+        when(roleMapper.updateById(role)).thenAnswer(inv -> {
+            role.setUpdateTime(STORED.plusSeconds(5));   // what MyBatis-Plus leaves on the entity: UpdateByIdTest
+            return 1;
+        });
+
+        OffsetDateTime next = service.update("r1", describe(STORED));
+
+        assertThat(next).isEqualTo(STORED.plusSeconds(5));
+        service.update("r1", describe(next));
     }
 }

@@ -132,7 +132,7 @@ class TaskServiceDictGateTest {
         row(LIVE, LIVE);
 
         assertThatThrownBy(() -> service.update("01ARZ3NDEKTSV4RRFFQ69G5FAW",
-                new TaskDto.UpdateRequest(null, null, null, RETIRED, null, null, null, null)))
+                new TaskDto.UpdateRequest(null, null, null, RETIRED, null, null, null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.dict.invalidValue");
 
@@ -147,7 +147,7 @@ class TaskServiceDictGateTest {
         TaskEntity t = row(RETIRED, RETIRED);
 
         service.update(t.getId(),
-                new TaskDto.UpdateRequest(null, "new title", null, RETIRED, RETIRED, null, null, null));
+                new TaskDto.UpdateRequest(null, "new title", null, RETIRED, RETIRED, null, null, null, null));
 
         verify(taskMapper).updateById(t);
         assertThat(t.getTitle()).isEqualTo("new title");
@@ -160,7 +160,7 @@ class TaskServiceDictGateTest {
         TaskEntity t = row(RETIRED, RETIRED);
 
         service.update(t.getId(),
-                new TaskDto.UpdateRequest(null, null, null, LIVE, 2, null, null, null));
+                new TaskDto.UpdateRequest(null, null, null, LIVE, 2, null, null, null, null));
 
         verify(taskMapper).updateById(t);
         assertThat(t.getStatus()).isEqualTo(LIVE);
@@ -172,7 +172,7 @@ class TaskServiceDictGateTest {
         TaskEntity t = row(RETIRED, RETIRED);
 
         service.update(t.getId(),
-                new TaskDto.UpdateRequest(null, "title only", null, null, null, null, null, null));
+                new TaskDto.UpdateRequest(null, "title only", null, null, null, null, null, null, null));
 
         verify(dictQueryService, never()).isSelectableValue(eq("task_status"), any());
         verify(taskMapper).updateById(t);

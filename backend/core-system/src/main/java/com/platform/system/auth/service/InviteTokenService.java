@@ -1,5 +1,6 @@
 package com.platform.system.auth.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.platform.core.common.error.BusinessException;
 import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.id.IdGenerator;
@@ -126,6 +127,14 @@ public class InviteTokenService {
         row.setUsedAt(now);
         log.info("[invite] consumed token for user {} (tenant {})", row.getUserId(), row.getTenantId());
         return row;
+    }
+
+    /** Close every open invite of a user: before a re-issue, and when the user is deleted. */
+    public void closeOpen(String tenantId, String userId) {
+        OffsetDateTime now = OffsetDateTime.now();
+        inviteMapper.update(null, new UpdateWrapper<UserInviteEntity>()
+                .eq("tenant_id", tenantId).eq("user_id", userId).eq("mark", 1).isNull("used_at")
+                .set("used_at", now).set("update_time", now));
     }
 
     private String randomToken() {

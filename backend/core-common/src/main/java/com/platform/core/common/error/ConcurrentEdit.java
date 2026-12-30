@@ -1,5 +1,8 @@
 package com.platform.core.common.error;
 
+import java.time.Duration;
+import java.time.OffsetDateTime;
+
 /**
  * Turns a lost optimistic-lock update into the {@link ErrorCode#OPTIMISTIC_LOCK_CONFLICT}
  * the API already declares.
@@ -43,8 +46,28 @@ public final class ConcurrentEdit {
      */
     public static void requireApplied(int affectedRows) {
         if (affectedRows == 0) {
-            throw new BusinessException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
-                    "error.common.concurrentEdit");
+            throw conflict();
         }
+    }
+
+    /**
+     * Refuses an edit made on outdated data. {@link #requireApplied} only sees a save that
+     * overlaps this one; this check covers the time the form was open.
+     *
+     * @param edited  the {@code updateTime} the client loaded; null = client does not ask for the check
+     * @param current the {@code updateTime} of the row as just read
+     * @throws BusinessException {@link ErrorCode#OPTIMISTIC_LOCK_CONFLICT} when they differ
+     */
+    public static void requireUnchanged(OffsetDateTime edited, OffsetDateTime current) {
+        if (edited == null) return;
+        // Less than a microsecond is the same version: PostgreSQL rounds away what Java's clock has below that.
+        if (current == null
+                || Duration.between(edited, current).abs().compareTo(Duration.ofNanos(1_000)) >= 0) {
+            throw conflict();
+        }
+    }
+
+    private static BusinessException conflict() {
+        return new BusinessException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "error.common.concurrentEdit");
     }
 }

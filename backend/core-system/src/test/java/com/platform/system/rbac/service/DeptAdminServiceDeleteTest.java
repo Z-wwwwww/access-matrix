@@ -21,6 +21,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -94,7 +95,7 @@ class DeptAdminServiceDeleteTest {
         when(roleDeptMapper.selectCount(any())).thenReturn(2L);
 
         assertThatThrownBy(() -> service.update("d1",
-                new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(null, null, null, null, 0), false))
+                new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(null, null, null, null, 0, null), false))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> {
                     assertThat(ex.errorCode()).isEqualTo(ErrorCode.IN_USE);
                     @SuppressWarnings("unchecked")
@@ -115,7 +116,7 @@ class DeptAdminServiceDeleteTest {
 
         for (org.assertj.core.api.ThrowableAssert.ThrowingCallable call : List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(
                 () -> service.update("d1",
-                        new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(null, null, null, null, 0), false),
+                        new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(null, null, null, null, 0, null), false),
                 () -> service.delete("d1", false))) {
             assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, ex -> {
                 assertThat(ex.errorCode()).isEqualTo(ErrorCode.IN_USE);
@@ -148,7 +149,7 @@ class DeptAdminServiceDeleteTest {
         when(deptMapper.selectById("d1")).thenReturn(d);
 
         service.update("d1",
-                new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(null, null, null, null, 0), true);
+                new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(null, null, null, null, 0, null), true);
 
         // force skips the ref count entirely and writes the new status.
         verify(roleDeptMapper, never()).selectCount(any());
@@ -165,7 +166,7 @@ class DeptAdminServiceDeleteTest {
         when(deptMapper.selectById("d1")).thenReturn(d);
 
         service.update("d1",
-                new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(null, null, null, null, 1), false);
+                new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(null, null, null, null, 1, null), false);
 
         verify(roleDeptMapper, never()).selectCount(any());
         assertThat(d.getStatus()).isEqualTo(1);
@@ -249,7 +250,8 @@ class DeptAdminServiceDeleteTest {
         ArgumentCaptor<UpdateWrapper<UserEntity>> userCap = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(userMapper).update(eq(null), userCap.capture());
         // We're not asserting exact SQL here (varies with MP version), just that the call happened.
-        assertThat(userCap.getValue().getSqlSet()).contains("dept_id");
+        // update_time: a user form still holding the deleted dept must be refused.
+        assertThat(userCap.getValue().getSqlSet()).contains("dept_id").contains("update_time");
 
         // role_dept references for all subtree dept ids → mark=0
         ArgumentCaptor<UpdateWrapper<RoleDeptEntity>> rdCap = ArgumentCaptor.forClass(UpdateWrapper.class);
@@ -348,7 +350,7 @@ class DeptAdminServiceDeleteTest {
 
         assertThatThrownBy(() -> service.update("d1",
                 new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(
-                        "disabled-child", null, null, null, null), false))
+                        "disabled-child", null, null, null, null, null), false))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("descendant");
 
@@ -379,7 +381,7 @@ class DeptAdminServiceDeleteTest {
         when(deptMapper.findSubtreeIdsAnyStatus("/root/d1", "default")).thenReturn(List.of("d1"));
 
         service.update("d1", new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(
-                "d9", null, null, null, null), false);
+                "d9", null, null, null, null, null), false);
 
         // oldPath, its length (so substring keeps each descendant's own tail), the new
         // path, the level delta (4 - 2), and the tenant.
@@ -398,7 +400,7 @@ class DeptAdminServiceDeleteTest {
         when(deptMapper.selectById("d1")).thenReturn(d);
 
         service.update("d1", new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(
-                null, "new name", 5, null, null), false);
+                null, "new name", 5, null, null, null), false);
 
         verify(deptMapper, never()).reRootDescendants(anyString(), anyInt(), anyString(), anyInt(), anyString());
         assertThat(d.getName()).isEqualTo("new name");
@@ -413,7 +415,7 @@ class DeptAdminServiceDeleteTest {
         when(deptMapper.selectById("d1")).thenReturn(d);
 
         service.update("d1", new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(
-                "root", null, null, null, null), false);
+                "root", null, null, null, null, null), false);
 
         verify(deptMapper, never()).reRootDescendants(anyString(), anyInt(), anyString(), anyInt(), anyString());
         assertThat(d.getPath()).isEqualTo("/root/d1");
@@ -431,7 +433,7 @@ class DeptAdminServiceDeleteTest {
         when(deptMapper.findSubtreeIdsAnyStatus("/d1", "default")).thenReturn(List.of("d1"));
 
         service.update("d1", new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(
-                "d9", null, null, null, null), false);
+                "d9", null, null, null, null, null), false);
 
         assertThat(d.getParentId()).isEqualTo("d9");
         assertThat(d.getPath()).isEqualTo("/d9/d1");
@@ -443,7 +445,7 @@ class DeptAdminServiceDeleteTest {
     private static com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest parentAndLeader(
             String parentId, String leaderUserId) {
         return new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(
-                parentId, null, null, leaderUserId, null);
+                parentId, null, null, leaderUserId, null, null);
     }
 
     @Test
@@ -515,5 +517,42 @@ class DeptAdminServiceDeleteTest {
         assertThat(d.getLeaderUserId()).isNull();
         assertThat(d.getLevel()).isEqualTo(1);
         assertThat(d.getPath()).isEqualTo("/" + d.getId());
+    }
+
+    // ─── the version the form was loaded with ───────────────────────────
+
+    private static final OffsetDateTime STORED = OffsetDateTime.parse("2026-01-01T00:00:00.123456Z");
+
+    private static com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest rename(String parentId, OffsetDateTime loaded) {
+        return new com.platform.system.rbac.dto.DeptAdminDto.UpdateRequest(parentId, "new name", null, null, null, loaded);
+    }
+
+    @Test
+    void update_onAnOutdatedForm_isRefused_andNothingWritten() {
+        DeptEntity d = dept("d1", "/p/d1");
+        d.setParentId("p");
+        d.setUpdateTime(STORED);
+        when(deptMapper.selectById("d1")).thenReturn(d);
+
+        // Moving to the top level would rewrite the descendants before the row itself; "force" does not skip the check.
+        for (boolean force : new boolean[] {false, true}) {
+            assertThatThrownBy(() -> service.update("d1", rename("", STORED.minusSeconds(1)), force))
+                    .hasMessage("error.common.concurrentEdit");
+        }
+
+        verify(deptMapper, never()).updateById(any(DeptEntity.class));
+        verify(deptMapper, never()).reRootDescendants(anyString(), anyInt(), anyString(), anyInt(), anyString());
+    }
+
+    @Test
+    void update_withTheLoadedVersion_orNone_isSaved() {
+        DeptEntity d = dept("d1", "/d1");
+        d.setUpdateTime(STORED);
+        when(deptMapper.selectById("d1")).thenReturn(d);
+
+        service.update("d1", rename(null, STORED), false);
+        service.update("d1", rename(null, null), false);
+
+        verify(deptMapper, org.mockito.Mockito.times(2)).updateById(d);
     }
 }

@@ -109,6 +109,7 @@ Rules:
 | Pagination params | **`page` + `size`** (not `limit` / `pageSize`). Backend `PaginationInnerInterceptor` maxLimit = 500 |
 | Response wrapper | `{ code: 0, msg: "", data: ... }`; for pagination `data = { records, total, page, limit }` |
 | List / detail / CRUD | RESTful: `GET /admin/{module}/list`, `GET /admin/{module}/{id}`, `POST /admin/{module}`, `PUT /admin/{module}/{id}`, `DELETE /admin/{module}/{id}` |
+| Edit forms | Keep the row's `updateTime` in the form and send it back untouched with the PUT. Code `702` = someone else saved first, nothing was written: show `msg`, keep the drawer open, reload the list (see `Task.vue`) |
 | Me-endpoints | `GET /api/menu/me` for the current user's menu tree; `GET /api/permission/me` for the current user's permission-code Set |
 | User permission codes | JWT scope claim: `*:*` (super admin) or `__compact__` (others, triggers backend cache lookup) — the frontend should not parse `scope`; use `/permission/me` uniformly |
 | Force logout | The backend `ForceLogoutFilter` checks globally; the axios 401 interceptor clears tokens and redirects to login |

@@ -25,6 +25,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -334,14 +335,13 @@ class TenantAdminServiceTest {
 
         service.resendAdminInvite("id-acme", null);
 
-        // Re-minted + mailed to the CURRENT address; no email correction anywhere.
-        verify(inviteTokenService).mint(eq("acme"), eq("u-admin"), eq("kc-admin"));
+        // Old links closed, then re-minted + mailed to the CURRENT address; no email correction anywhere.
+        var inOrder = org.mockito.Mockito.inOrder(inviteTokenService);
+        inOrder.verify(inviteTokenService).closeOpen("acme", "u-admin");
+        inOrder.verify(inviteTokenService).mint("acme", "u-admin", "kc-admin");
         verify(mailService).sendHtmlAsync(eq("admin@acme.example"), any(),
                 eq("user-invite.subject"), any(Object[].class), eq("user-invite"), any());
         verify(kcUserService, never()).updateEmail(anyString(), anyString(), anyString());
-        // Old invites invalidated.
-        verify(jdbc).update(org.mockito.ArgumentMatchers.contains("core_user_invite SET used_at"),
-                any(Object[].class));
     }
 
     @Test
@@ -693,17 +693,18 @@ class TenantAdminServiceTest {
     // ─── update ──────────────────────────────────────────────────────
 
     @Test
-    void update_propagatesDisplayNameToKc_thenUpdatesRow() {
+    void update_writesTheRow_thenPropagatesDisplayNameToKc() {
         when(tenantMapper.selectById("id-acme")).thenReturn(row("id-acme", "acme"));
-        TenantDto.UpdateRequest req = new TenantDto.UpdateRequest("Acme Inc.", "new@acme.example");
+        when(tenantMapper.update(any(), any())).thenReturn(1);
+        TenantDto.UpdateRequest req = new TenantDto.UpdateRequest("Acme Inc.", "new@acme.example", null);
 
         service.update("id-acme", req);
 
         org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(realmService, tenantMapper);
-        inOrder.verify(realmService).updateDisplayName("acme", "Acme Inc.");
         @SuppressWarnings("unchecked")
         ArgumentCaptor<UpdateWrapper<TenantEntity>> cap = ArgumentCaptor.forClass(UpdateWrapper.class);
         inOrder.verify(tenantMapper).update(org.mockito.ArgumentMatchers.isNull(), cap.capture());
+        inOrder.verify(realmService).updateDisplayName("acme", "Acme Inc.");
         String sql = cap.getValue().getSqlSet();
         assertThat(sql).contains("display_name=");
         assertThat(sql).contains("contact_email=");
@@ -711,17 +712,67 @@ class TenantAdminServiceTest {
     }
 
     @Test
-    void update_kcFails_rowNotUpdated() {
+    void update_kcFails_propagates_soTheRowRollsBack() throws Exception {
         when(tenantMapper.selectById("id-acme")).thenReturn(row("id-acme", "acme"));
+        when(tenantMapper.update(any(), any())).thenReturn(1);
         org.mockito.Mockito.doThrow(new KeycloakUserService.KeycloakOperationException("KC down"))
                 .when(realmService).updateDisplayName(anyString(), anyString());
 
         assertThatThrownBy(() -> service.update("id-acme",
-                new TenantDto.UpdateRequest("New Name", "x@y.example")))
+                new TenantDto.UpdateRequest("New Name", "x@y.example", null)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Could not update realm");
 
+        assertThat(TenantAdminService.class.getMethod("update", String.class, TenantDto.UpdateRequest.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isTrue();
+    }
+
+    private static final OffsetDateTime STORED = OffsetDateTime.parse("2026-01-01T00:00:00.123456Z");
+
+    private static TenantDto.UpdateRequest rename(OffsetDateTime loaded) {
+        return new TenantDto.UpdateRequest("Acme Inc.", "new@example.com", loaded);
+    }
+
+    @Test
+    void update_onAnOutdatedForm_isRefused_andNothingHappens() {
+        TenantEntity acme = row("id-acme", "acme");
+        acme.setUpdateTime(STORED);
+        when(tenantMapper.selectById("id-acme")).thenReturn(acme);
+
+        assertThatThrownBy(() -> service.update("id-acme", rename(STORED.minusSeconds(1))))
+                .hasMessage("error.common.concurrentEdit");
+
         verify(tenantMapper, never()).update(any(), any());
+        org.mockito.Mockito.verifyNoInteractions(realmService, mailService);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void update_withTheLoadedVersion_orNone_writesTheRowItRead() {
+        TenantEntity acme = row("id-acme", "acme");
+        acme.setUpdateTime(STORED);
+        when(tenantMapper.selectById("id-acme")).thenReturn(acme);
+        when(tenantMapper.update(any(), any())).thenReturn(1);
+
+        service.update("id-acme", rename(STORED));
+        service.update("id-acme", rename(null));
+
+        ArgumentCaptor<UpdateWrapper<TenantEntity>> written = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(tenantMapper, org.mockito.Mockito.times(2)).update(any(), written.capture());
+        assertThat(written.getAllValues()).allSatisfy(w -> {
+            assertThat(w.getSqlSegment()).contains("update_time =");
+            assertThat(w.getParamNameValuePairs().values()).contains(STORED);
+        });
+    }
+
+    @Test
+    void update_thatLostARace_isRefused_beforeKeycloak() {
+        when(tenantMapper.selectById("id-acme")).thenReturn(row("id-acme", "acme"));
+        when(tenantMapper.update(any(), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.update("id-acme", rename(null))).hasMessage("error.common.concurrentEdit");
+
+        org.mockito.Mockito.verifyNoInteractions(realmService);
     }
 
     // ─── list ────────────────────────────────────────────────────────

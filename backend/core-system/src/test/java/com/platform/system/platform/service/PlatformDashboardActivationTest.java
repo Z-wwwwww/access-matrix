@@ -75,6 +75,7 @@ class PlatformDashboardActivationTest {
                 .as("invite query must be admin-scoped: %s", sql)
                 .contains("core_rbac_user_role")
                 .contains("core_rbac_role")
+                .contains("ur.mark = 1")          // a deleted user has no active role link
                 .contains("is_built_in = 1"));
     }
 

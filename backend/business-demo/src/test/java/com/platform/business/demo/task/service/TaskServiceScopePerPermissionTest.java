@@ -74,7 +74,7 @@ class TaskServiceScopePerPermissionTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
         assertThatThrownBy(() -> service.update("t1",
-                new TaskDto.UpdateRequest(null, "x", null, null, null, null, null, null)))
+                new TaskDto.UpdateRequest(null, "x", null, null, null, null, null, null, null)))
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
 

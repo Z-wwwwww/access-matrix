@@ -10,6 +10,7 @@ import com.platform.core.common.error.BusinessException;
 import com.platform.core.common.error.ConcurrentEdit;
 import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.id.IdGenerator;
+import com.platform.core.infrastructure.persistence.KeywordSearch;
 import com.platform.system.dict.builtin.DataScopeDict;
 import com.platform.system.rbac.dto.RoleDto;
 import com.platform.system.rbac.entity.DeptEntity;
@@ -34,6 +35,7 @@ import com.platform.core.common.result.PageResult;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -83,9 +85,7 @@ public class RoleAdminService {
     public PageResult<RoleDto.View> list(long page, long size, String keyword) {
         Page<RoleEntity> p = new Page<>(page, size);
         QueryWrapper<RoleEntity> w = new QueryWrapper<RoleEntity>().eq("mark", 1).orderByAsc("sort_order", "name");
-        if (keyword != null && !keyword.isBlank()) {
-            w.and(q -> q.like("name", keyword).or().like("description", keyword));
-        }
+        KeywordSearch.apply(w, keyword, "name", "description");
         Page<RoleEntity> result = roleMapper.selectPage(p, w);
         List<RoleDto.View> records = result.getRecords().stream().map(this::toView).toList();
         return PageResult.of(records, result.getTotal(), page, size);
@@ -119,9 +119,11 @@ public class RoleAdminService {
         return r.getId();
     }
 
+    /** @return the role's new {@code updateTime}: the drawer stays open when a binding after this fails */
     @Transactional
-    public void update(String id, RoleDto.UpdateRequest req) {
+    public OffsetDateTime update(String id, RoleDto.UpdateRequest req) {
         RoleEntity r = requireEditable(id, "update");
+        ConcurrentEdit.requireUnchanged(req.updateTime(), r.getUpdateTime());
         if (req.name() != null && !req.name().equals(r.getName())) {
             assertNameUnique(req.name(), id);
             r.setName(req.name());
@@ -142,6 +144,7 @@ public class RoleAdminService {
         }
         ConcurrentEdit.requireApplied(roleMapper.updateById(r));
         cacheService.evictRole(id);
+        return r.getUpdateTime();
     }
 
     @Transactional
@@ -371,6 +374,7 @@ public class RoleAdminService {
     private RoleDto.View toView(RoleEntity r) {
         return new RoleDto.View(
                 r.getId(), r.getName(), r.getDescription(),
-                r.getDataScope(), r.getIsBuiltIn(), r.getStatus(), r.getSortOrder());
+                r.getDataScope(), r.getIsBuiltIn(), r.getStatus(), r.getSortOrder(),
+                r.getUpdateTime());
     }
 }

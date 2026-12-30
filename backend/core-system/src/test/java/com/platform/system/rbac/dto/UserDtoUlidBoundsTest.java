@@ -62,7 +62,7 @@ class UserDtoUlidBoundsTest {
     @Test
     void updateRequest_rejectsOverlongDeptId() {
         var violations = validator.validate(new UserDto.UpdateRequest(
-                "alice@example.com", "Alice", "D".repeat(40), 1));
+                "alice@example.com", "Alice", "D".repeat(40), 1, null));
 
         assertThat(violations).extracting(v -> v.getPropertyPath().toString())
                 .containsExactly("deptId");

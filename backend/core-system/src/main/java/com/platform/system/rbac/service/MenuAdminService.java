@@ -94,6 +94,7 @@ public class MenuAdminService {
     @Transactional
     public void update(String id, MenuAdminDto.UpdateRequest req) {
         MenuEntity m = require(id);
+        ConcurrentEdit.requireUnchanged(req.updateTime(), m.getUpdateTime());
         if (req.parentId() != null) {
             assertReparentable(id, req.parentId());
             m.setParentId(blankToNull(req.parentId()));
@@ -201,7 +202,8 @@ public class MenuAdminService {
                 parseI18n(m.getTitleI18n()),
                 m.getMenuType(), m.getPath(), m.getComponent(), m.getIcon(),
                 m.getSortOrder(), m.getHide(), m.getHideFooter(), m.getHideSidebar(),
-                m.getPinned(), m.getTabUnique(), m.getRedirect(), m.getPermissionCode(), m.getStatus());
+                m.getPinned(), m.getTabUnique(), m.getRedirect(), m.getPermissionCode(), m.getStatus(),
+                m.getUpdateTime());
     }
 
     /**

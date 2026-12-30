@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
   adminTree: vi.fn(), updateDept: vi.fn(), addDept: vi.fn(),
   updateDictType: vi.fn(), updateDictItem: vi.fn(),
   updateTask: vi.fn(), addTask: vi.fn(),
-  editMenu: vi.fn()
+  menus: vi.fn(), editMenu: vi.fn(), addMenu: vi.fn()
 }))
 
 vi.mock('@/composables/useDict', () => ({
@@ -49,11 +49,8 @@ vi.mock('@/services/demoTask', () => ({
   deleteDemoTaskApi: vi.fn()
 }))
 vi.mock('@/services/menu', () => ({
-  getMenuIndexApi: () => ok([
-    { id: 'm1', parentId: null, code: 'root', menuType: 1, sortOrder: 1 },
-    { id: 'm2', parentId: 'm1', code: 'leaf', title: 'Leaf', titleI18n: { ja_JP: 'Leaf' }, menuType: 2, sortOrder: 1 }
-  ]),
-  addMenuApi: vi.fn(), editMenuApi: api.editMenu, deleteMenuApi: vi.fn()
+  getMenuIndexApi: api.menus,
+  addMenuApi: api.addMenu, editMenuApi: api.editMenu, deleteMenuApi: vi.fn()
 }))
 
 import Dept from '@/views/system/Dept/Dept.vue'
@@ -181,6 +178,49 @@ describe('Task form', () => {
 })
 
 describe('Menu form', () => {
+  // As the API sends them: a key whose value is NULL is not there at all.
+  const FLAGS = { hide: 0, hideFooter: 0, hideSidebar: 0, pinned: 0, status: 1 }
+  const CHILD = {
+    id: 'm2', parentId: 'm1', code: 'leaf', title: 'Leaf', titleI18n: { ja_JP: 'Leaf' }, menuType: 2, sortOrder: 1, ...FLAGS,
+    path: '/root/leaf', component: '/root/Leaf', icon: 'user', tabUnique: 'leaf', redirect: '/root/leaf/a',
+    permissionCode: 'leaf:read', updateTime: '2026-01-01T00:00:00Z'
+  }
+  const ROOT = {
+    id: 'm3', code: 'other', title: 'Other', titleI18n: { ja_JP: 'Other' }, menuType: 1, sortOrder: 2, ...FLAGS,
+    updateTime: '2026-01-02T00:00:00Z'
+  }
+  beforeEach(() => {
+    api.menus.mockImplementation(() => ok([{ id: 'm1', code: 'root', menuType: 1, sortOrder: 1 }, CHILD, ROOT]))
+  })
+  const cancel = (w) => w.findAll('.drawer button').find((b) => b.text() === 'common.button.cancel').trigger('click')
+
+  it('sends an untouched root menu as it is stored, also after a child was open', async () => {
+    const w = await page(Menu)
+    await click(w, 'menu.tooltip.edit', 1)
+    await cancel(w)
+    await click(w, 'menu.tooltip.edit', 2)
+    await save(w)
+    const sent = api.editMenu.mock.calls[0][0]
+    expect(sent.parentId).toBeNull()
+    // null = unchanged; '' would turn a stored NULL into an empty string.
+    expect(Object.fromEntries(Object.entries(sent).filter(([, v]) => v !== null))).toEqual(ROOT)
+  })
+
+  it('starts a new menu empty after another one was edited', async () => {
+    const w = await page(Menu)
+    await click(w, 'menu.tooltip.edit', 1)
+    await cancel(w)
+    await click(w, 'menu.tooltip.addChild', 2)
+    const [code, title] = w.findAll('.drawer input')
+    await code.setValue('fresh')
+    await title.setValue('Fresh')
+    await save(w)
+    expect(api.addMenu.mock.calls[0][0]).toEqual({
+      id: null, parentId: 'm3', code: 'fresh', title: 'Fresh', titleI18n: { ja_JP: 'Fresh' }, menuType: 2, sortOrder: 0, ...FLAGS,
+      path: '', component: '', icon: '', tabUnique: null, redirect: null, permissionCode: '', updateTime: null
+    })
+  })
+
   it("sends '' for an emptied parent and cannot empty the type", async () => {
     const w = await page(Menu)
     await click(w, 'menu.tooltip.edit', 1)

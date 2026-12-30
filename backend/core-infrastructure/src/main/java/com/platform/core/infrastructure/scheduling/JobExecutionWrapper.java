@@ -3,6 +3,8 @@ package com.platform.core.infrastructure.scheduling;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.platform.core.common.context.RequestContext;
+import com.platform.core.common.error.BusinessException;
+import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.id.IdGenerator;
 import com.platform.core.common.scheduling.JobContext;
 import com.platform.core.common.scheduling.ScheduledJob;
@@ -18,17 +20,19 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Locale;
-import java.util.Optional;
 
 /**
  * 1 回の実行の唯一の収口。cron 発火 / 即時実行 / どのノードでも、ここを通る。
  *
+ * <p>{@link #claim} で「始められるか」を確かめてロックを取り、{@link #run} で実行する。
+ * cron は両方を {@link #execute} で続けて行い、始められなければ黙ってスキップする。即時実行は
+ * {@code claim} をリクエストスレッドで行うので、始められない理由が操作者に返る。
+ *
  * <p>流れ（{@code OutboxDispatcher} の「絶対に落ちない」形を踏襲）：
  * <ol>
- *   <li>ジョブ bean を取得（無ければ WARN して return — 孤児設定行）。</li>
- *   <li>設定行を DB から読む（system 租户で横断読み）。無ければ return。</li>
- *   <li>並発ガード：{@code concurrent=0} なら分布式ロックを取得。負けたら<b>静黙 return</b>
- *       （クラスタの落選ノードがログを汚さない）。</li>
+ *   <li>cron のみ：設定行を DB から読む（system 租户で横断読み）。無ければ return。</li>
+ *   <li>{@code claim}：ジョブ bean を取得（無ければ孤児設定行）。{@code concurrent=0} なら
+ *       分布式ロックも取得する。</li>
  *   <li>実行租户コンテキストを張る（PLATFORM=system / TENANT=実租户）。</li>
  *   <li>RUNNING ログを挿入（独立コミット → 他ノードから即可視）。</li>
  *   <li>業務実行。例外は捕捉し FAIL を記録するだけ — スケジューラスレッドは殺さない。</li>
@@ -64,37 +68,65 @@ public class JobExecutionWrapper {
     }
 
     /**
-     * 1 回の実行を行う。{@code tenantId} は設定行の租户（PLATFORM は "system"）。
+     * 現在のスレッドで 1 回の実行を行う。始められないときは黙ってスキップする。
+     * {@code tenantId} は設定行の租户（PLATFORM は "system"）。
      *
      * @param triggeredBy 即時実行の場合の操作ユーザ id（cron は null）
      */
     public void execute(String jobCode, String tenantId, TriggerType triggerType, String triggeredBy) {
-        Optional<ScheduledJob> jobOpt = registry.find(jobCode);
-        if (jobOpt.isEmpty()) {
-            log.warn("[scheduler] no ScheduledJob bean for code '{}' — skipping (orphan config row?)", jobCode);
-            return;
-        }
-        ScheduledJob job = jobOpt.get();
-
         CoreJobEntity config = loadConfig(jobCode, tenantId);
         if (config == null) {
             log.warn("[scheduler] no enabled config row for '{}' tenant '{}' — skipping", jobCode, tenantId);
             return;
         }
-
-        boolean concurrent = Integer.valueOf(1).equals(config.getConcurrent());
-        int maxRun = config.getMaxRunSeconds() == null ? 300 : config.getMaxRunSeconds();
-        String lockName = jobCode + "::" + tenantId;
-
-        boolean acquired = false;
-        if (!concurrent) {
-            if (!lockService.tryAcquire(lockName, maxRun)) {
-                // 他ノード/前回実行が保持中 — 静黙スキップ（ログ行も作らない）。
-                return;
-            }
-            acquired = true;
+        ScheduledJob job;
+        try {
+            job = claim(config);
+        } catch (BusinessException e) {
+            // 他ノード/前回実行が保持中なら静黙スキップ（クラスタの落選ノードがログを汚さない）。
+            return;
         }
+        run(job, config, triggerType, triggeredBy);
+    }
 
+    /**
+     * この実行を始められるか確かめ、{@code concurrent=0} ならロックを取る。成功したら、同じ
+     * {@code config} で {@link #run} か {@link #release} のどちらかを必ず呼ぶこと。
+     *
+     * @throws BusinessException 始められない理由（i18n キー）
+     */
+    public ScheduledJob claim(CoreJobEntity config) {
+        ScheduledJob job = registry.find(config.getJobCode()).orElse(null);
+        if (job == null) {
+            log.warn("[scheduler] no ScheduledJob bean for code '{}' (orphan config row?)", config.getJobCode());
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "error.job.noImplementation");
+        }
+        int maxRun = config.getMaxRunSeconds() == null ? 300 : config.getMaxRunSeconds();
+        if (needsLock(config) && !lockService.tryAcquire(lockName(config), maxRun)) {
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "error.job.alreadyRunning");
+        }
+        return job;
+    }
+
+    /** {@link #claim} したが実行しない場合にロックを返す。 */
+    public void release(CoreJobEntity config) {
+        if (needsLock(config)) {
+            lockService.release(lockName(config));   // already swallows its own errors
+        }
+    }
+
+    private static boolean needsLock(CoreJobEntity config) {
+        return !Integer.valueOf(1).equals(config.getConcurrent());
+    }
+
+    private static String lockName(CoreJobEntity config) {
+        return config.getJobCode() + "::" + config.getTenantId();
+    }
+
+    /** {@link #claim} 済みのジョブを現在のスレッドで実行し、最後にロックを返す。 */
+    public void run(ScheduledJob job, CoreJobEntity config, TriggerType triggerType, String triggeredBy) {
+        String jobCode = config.getJobCode();
+        String tenantId = config.getTenantId();
         // 全ジョブはシステムレベル。実行コンテキストは system 租户（横断バイパス、
         // OutboxDispatcher と同じ）。tenantId は設定行の租户(='system')。
         RequestContext.set(SYSTEM_TENANT, triggeredBy, "job:" + jobCode, Locale.ROOT, "job-" + IdGenerator.ulid());
@@ -131,9 +163,7 @@ public class JobExecutionWrapper {
                 safely("finalize log", () -> finalizeLog(runLogId, status, end, durationMs, err));
             }
             safely("update last result", () -> updateLastResult(jobCode, tenantId, end, status, durationMs));
-            if (acquired) {
-                lockService.release(lockName);   // already swallows its own errors
-            }
+            release(config);
             RequestContext.clear();
         }
     }
@@ -187,6 +217,7 @@ public class JobExecutionWrapper {
                 .set("update_time", end));
     }
 
+    /** Leaves {@code update_time} alone: it is the version an open edit form is checked against, and a run is no edit. */
     private void updateLastResult(String jobCode, String tenantId, OffsetDateTime end,
                                   int status, long durationMs) {
         jobMapper.update(null, new UpdateWrapper<CoreJobEntity>()
@@ -195,8 +226,7 @@ public class JobExecutionWrapper {
                 .eq("mark", 1)
                 .set("last_fire_time", end)
                 .set("last_status", status)
-                .set("last_duration_ms", durationMs)
-                .set("update_time", end));
+                .set("last_duration_ms", durationMs));
     }
 
     private static String stringify(Throwable t) {

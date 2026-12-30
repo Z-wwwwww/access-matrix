@@ -66,7 +66,11 @@ async function fetchData() {
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
+    } else {
+      toast.error(res.data.msg || t('oplog.message.fetchFailed'))
     }
+  } catch (e) {
+    if (isLatest()) toast.error(e.message)
   } finally { if (isLatest()) loading.value = false }
 }
 

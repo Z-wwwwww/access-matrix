@@ -8,7 +8,7 @@ import permissions from './generated/permissions.en.json'
 export default {
   error: {
     common: {
-      concurrentEdit: 'Someone else updated this record. Reload and try again.',
+      concurrentEdit: 'Someone else changed this record in the meantime, so your change was not saved. Close it, open it again and redo your change.',
       duplicateKey: 'This name or code is already taken. Reload and try a different one.'
     },
     dict: {
@@ -22,6 +22,12 @@ export default {
       itemInUse: 'This value is in use by existing data and cannot be deleted; disable it instead',
       notFound: 'Dictionary or item not found',
       invalidValue: 'Invalid dictionary value'
+    },
+    job: {
+      alreadyRunning: 'This job is already running. Try again when it has finished.',
+      notFound: 'Job not found. It may have been deleted; reload the list.',
+      noImplementation: 'This job has no implementation in the application, so it cannot run.',
+      schedulerUnavailable: 'The scheduler is disabled or shutting down. The job was not run.'
     },
     password: {
       tooLong: 'Password too long: at most 72 letters or digits, or about 24 Chinese characters'
@@ -154,6 +160,7 @@ export default {
       userDeleted: '(deleted)',
       userNameUnavailable: '(name unavailable)',
       loading: 'Loading',
+      loadFailed: 'Loading failed. Please try again.',
       processing: 'Processing...',
       sending: 'Sending...',
       loginSuccessful: 'Logged in',

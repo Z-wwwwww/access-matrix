@@ -24,7 +24,8 @@ public final class PlatformUserDto {
             String displayName,
             Integer status,            // 1 enabled / 0 disabled
             boolean platformAdmin,     // bound to the PLATFORM_ADMIN role
-            OffsetDateTime createTime
+            OffsetDateTime createTime,
+            OffsetDateTime updateTime
     ) {}
 
     /** Create body. The new user is provisioned in the {@code system} Keycloak realm. */
@@ -53,7 +54,9 @@ public final class PlatformUserDto {
      */
     public record UpdateRequest(
             @NotBlank @Email @Size(max = 255) String email,
-            @NotBlank @Size(max = 128) String displayName
+            @NotBlank @Size(max = 128) String displayName,
+            // The version the form was loaded with, null = not checked (ConcurrentEdit.requireUnchanged).
+            OffsetDateTime updateTime
     ) {}
 
     /**

@@ -21,17 +21,21 @@ import org.mockito.quality.Strictness;
 import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.Locale;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** PUT: null = unchanged; {@code ""} (assignee) and {@code clearDueDate} (due date) = clear to NULL. */
+/** PUT: null = unchanged; {@code ""} (assignee) and {@code clearDueDate} (due date) = clear to NULL. An outdated {@code updateTime} = refused. */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class TaskServiceClearFieldsTest {
@@ -73,7 +77,7 @@ class TaskServiceClearFieldsTest {
     }
 
     private static TaskDto.UpdateRequest update(String assignee, LocalDate dueDate, Boolean clearDueDate) {
-        return new TaskDto.UpdateRequest(null, null, null, null, null, assignee, dueDate, clearDueDate);
+        return new TaskDto.UpdateRequest(null, null, null, null, null, assignee, dueDate, clearDueDate, null);
     }
 
     /** The SQL updateById really builds — a mocked mapper cannot show dropped null columns. */
@@ -126,5 +130,34 @@ class TaskServiceClearFieldsTest {
         ArgumentCaptor<TaskEntity> cap = ArgumentCaptor.forClass(TaskEntity.class);
         verify(taskMapper).insert(cap.capture());
         assertThat(cap.getValue().getAssigneeUserId()).isNull();
+    }
+
+    // ─── the version the form was loaded with ───────────────────────────
+
+    private static final OffsetDateTime STORED = OffsetDateTime.parse("2026-01-01T00:00:00.123456Z");
+
+    private static TaskDto.UpdateRequest assignTo(String assignee, OffsetDateTime loaded) {
+        return new TaskDto.UpdateRequest(null, null, null, 3, null, assignee, null, null, loaded);
+    }
+
+    @Test
+    void anOutdatedForm_isRefused_andNothingHappens() {
+        task.setUpdateTime(STORED);
+
+        assertThatThrownBy(() -> service.update(TASK_ID, assignTo(ME, STORED.minusSeconds(1))))
+                .hasMessage("error.common.concurrentEdit");
+
+        verify(taskMapper, never()).updateById(any(TaskEntity.class));
+        verifyNoInteractions(publisher, events);
+    }
+
+    @Test
+    void theLoadedVersion_orNone_isSaved() {
+        task.setUpdateTime(STORED);
+
+        service.update(TASK_ID, assignTo(null, STORED));
+        service.update(TASK_ID, assignTo(null, null));
+
+        verify(taskMapper, times(2)).updateById(task);
     }
 }

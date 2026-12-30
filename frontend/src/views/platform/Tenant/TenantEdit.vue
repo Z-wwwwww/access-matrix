@@ -21,7 +21,7 @@ const { t } = useI18n()
 const props = defineProps({
   row: { type: Object, default: null }   // null = closed; object = open with that row
 })
-const emit = defineEmits(['close', 'saved'])
+const emit = defineEmits(['close', 'saved', 'conflict'])
 
 const form = ref({ displayName: '', contactEmail: '' })
 const saving = ref(false)
@@ -56,13 +56,15 @@ async function save() {
   try {
     const res = await updateTenantApi(props.row.id, {
       displayName: form.value.displayName.trim(),
-      contactEmail: form.value.contactEmail?.trim() || null
+      contactEmail: form.value.contactEmail?.trim() || null,
+      updateTime: props.row.updateTime
     })
     if (res.data.code === 0) {
       toast.success(t('platform.tenant.message.updateSuccess'))
       emit('saved')
     } else {
       errorMsg.value = res.data.msg || t('platform.tenant.message.updateFailed')
+      if (res.data.code === 702) emit('conflict')
     }
   } catch (e) {
     errorMsg.value = e.message || t('platform.tenant.message.updateFailed')

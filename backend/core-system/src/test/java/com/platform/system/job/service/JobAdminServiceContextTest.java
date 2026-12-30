@@ -108,8 +108,10 @@ class JobAdminServiceContextTest {
 
     @Test
     void update_leavesTheCallersContextIntact() {
+        when(jobMapper.update(any(), any())).thenReturn(1);
+
         service.update("job-1", new com.platform.system.job.dto.JobDto.UpdateRequest(
-                null, "0 30 4 * * *", null, null, null));
+                null, "0 30 4 * * *", null, null, null, null));
 
         assertCallerContextIntact();
     }

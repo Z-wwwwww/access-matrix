@@ -20,7 +20,9 @@ public final class JobDto {
             @NotBlank @Size(max = 128) String cron,
             @Min(1) @Max(86400) Integer maxRunSeconds,
             @Min(0) @Max(1) Integer concurrent,
-            @Size(max = 512) String remark) {}
+            @Size(max = 512) String remark,
+            // The version the form was loaded with, null = not checked (ConcurrentEdit.requireUnchanged).
+            OffsetDateTime updateTime) {}
 
     /**
      * 一覧/詳細の表示ビュー。{@code nextFireTime} は cron から実時計算（DB 非保存）。

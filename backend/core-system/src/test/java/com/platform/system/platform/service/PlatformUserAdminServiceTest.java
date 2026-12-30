@@ -7,21 +7,26 @@ import com.platform.core.infrastructure.mail.MailService;
 import com.platform.core.infrastructure.security.ForceLogoutService;
 import com.platform.core.infrastructure.security.keycloak.KeycloakUserService;
 import com.platform.system.auth.service.InviteTokenService;
+import com.platform.system.auth.service.PasswordResetTokenService;
 import com.platform.system.auth.service.SessionTerminationService;
 import com.platform.system.platform.dto.PlatformUserDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.lang.reflect.Method;
+import java.sql.ResultSet;
+import java.time.OffsetDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -33,6 +38,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -62,6 +68,7 @@ class PlatformUserAdminServiceTest {
     @Mock MailService mailService;
     @Mock AppMailProperties mailProps;
     @Mock InviteTokenService inviteTokenService;
+    @Mock PasswordResetTokenService resetTokens;
     @Mock SessionTerminationService sessionTermination;
     @Mock com.platform.core.infrastructure.numbering.NumberingService numberingService;
 
@@ -92,7 +99,7 @@ class PlatformUserAdminServiceTest {
         when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(0);
 
         service = new PlatformUserAdminService(jdbc, userServiceProvider, forceLogoutService,
-                mailProvider, mailProps, inviteTokenService, sessionTermination,
+                mailProvider, mailProps, inviteTokenService, resetTokens, sessionTermination,
                 numberingService, selfProvider);
         // In-process self-proxy: persistNewOpsUser runs directly on the same
         // instance (no real transaction in a unit test — interactions still verify).
@@ -151,6 +158,17 @@ class PlatformUserAdminServiceTest {
         long[] lo = captureLimitOffset(3, 20);
         assertThat(lo[0]).isEqualTo(20L);
         assertThat(lo[1]).isEqualTo(40L);
+    }
+
+    @Test
+    void list_takesWildcardsInTheKeywordLiterally() {
+        ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+
+        service.list(1, 20, "new_ops");
+
+        verify(jdbc).queryForObject(contains("(u.username ILIKE ? OR u.email ILIKE ? OR u.display_name ILIKE ?)"),
+                eq(Long.class), args.capture());
+        assertThat(args.getValue()).containsExactly("system", "%new\\_ops%", "%new\\_ops%", "%new\\_ops%");
     }
 
     // ── 1. duplicates rejected before Keycloak ──────────────────────────────
@@ -252,6 +270,36 @@ class PlatformUserAdminServiceTest {
         verify(sessionTermination, never()).applyEnabled(anyString(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
+    // ── links already mailed ────────────────────────────────────────────────
+
+    private void manageableOps() {
+        when(jdbc.queryForMap(anyString(), any(Object[].class)))
+                .thenReturn(java.util.Map.of("id", "OPS-2", "username", "ops2", "email", "ops2@test",
+                        "display_name", "Ops 2", "keycloak_id", "kc-ops2",
+                        "update_time", java.sql.Timestamp.from(STORED.toInstant())));
+    }
+
+    @Test
+    void delete_closesTheUsersOpenInviteAndResetLinks() {
+        manageableOps();
+
+        service.delete("OPS-2");
+
+        verify(inviteTokenService).closeOpen("system", "OPS-2");
+        verify(resetTokens).closeOpen("system", "OPS-2");
+    }
+
+    @Test
+    void resendInvite_closesTheOlderLinksBeforeMintingANewOne() {
+        manageableOps();
+
+        service.resendInvite("OPS-2");
+
+        var inOrder = org.mockito.Mockito.inOrder(inviteTokenService);
+        inOrder.verify(inviteTokenService).closeOpen("system", "OPS-2");
+        inOrder.verify(inviteTokenService).mint("system", "OPS-2", "kc-ops2");
+    }
+
     // ── user_no allocation ──────────────────────────────────────────────────
     // The console used to compute the number itself —
     // MAX(CAST(SUBSTRING(user_no FROM 2) AS INTEGER)) + 1 — which advances
@@ -295,4 +343,81 @@ class PlatformUserAdminServiceTest {
                 org.mockito.ArgumentMatchers.<Object[]>any());
     }
 
+    // ── the version the form was loaded with ────────────────────────────────
+
+    private static final OffsetDateTime STORED = OffsetDateTime.parse("2026-01-01T00:00:00.123456Z");
+
+    private static PlatformUserDto.UpdateRequest rename(OffsetDateTime loaded) {
+        return new PlatformUserDto.UpdateRequest("op-new@example.com", "Op New", loaded);
+    }
+
+    private void storedOperator(int updatedRows) {
+        when(jdbc.queryForMap(anyString(), any(Object[].class))).thenReturn(java.util.Map.of(
+                "id", "OP-ID", "username", "op", "email", "op@example.com", "display_name", "Op",
+                "keycloak_id", "kc-op", "update_time", java.sql.Timestamp.from(STORED.toInstant())));
+        when(jdbc.update(contains("UPDATE core_auth_user"), any(Object[].class))).thenReturn(updatedRows);
+    }
+
+    @Test
+    void update_onAnOutdatedForm_isRefused_andNothingHappens() {
+        storedOperator(1);
+
+        assertThatThrownBy(() -> service.update("OP-ID", rename(STORED.minusSeconds(1))))
+                .hasMessage("error.common.concurrentEdit");
+
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+        verifyNoInteractions(kcUserService, mailService);
+    }
+
+    @Test
+    void update_withTheLoadedVersion_orNone_writesTheRowItRead_thenKeycloak() {
+        storedOperator(1);
+
+        for (OffsetDateTime loaded : new OffsetDateTime[] {STORED, null}) {
+            org.mockito.Mockito.clearInvocations(jdbc, kcUserService);
+            service.update("OP-ID", rename(loaded));
+
+            InOrder order = org.mockito.Mockito.inOrder(jdbc, kcUserService);
+            ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+            order.verify(jdbc).update(contains("AND update_time = ?"), args.capture());
+            assertThat(args.getValue()).endsWith("OP-ID", STORED);
+            order.verify(kcUserService).updateProfile("system", "kc-op", "op-new@example.com", "Op New");
+        }
+    }
+
+    @Test
+    void update_thatLostARace_isRefused_beforeKeycloak() {
+        storedOperator(0);
+
+        assertThatThrownBy(() -> service.update("OP-ID", rename(null))).hasMessage("error.common.concurrentEdit");
+
+        verifyNoInteractions(kcUserService);
+    }
+
+    @Test
+    void update_keycloakFailurePropagates_soTheRowRollsBack() throws Exception {
+        storedOperator(1);
+        doThrow(new KeycloakUserService.KeycloakOperationException("KC down"))
+                .when(kcUserService).updateProfile(any(), any(), any(), any());
+
+        assertThatThrownBy(() -> service.update("OP-ID", rename(null)))
+                .isInstanceOf(KeycloakUserService.KeycloakOperationException.class);
+
+        assertThat(PlatformUserAdminService.class
+                .getMethod("update", String.class, PlatformUserDto.UpdateRequest.class)
+                .isAnnotationPresent(Transactional.class)).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void list_carriesTheVersionTheFormSendsBack() throws Exception {
+        ArgumentCaptor<RowMapper<PlatformUserDto.View>> mapper = ArgumentCaptor.forClass(RowMapper.class);
+        when(jdbc.query(contains("u.update_time"), mapper.capture(), any(Object[].class)))
+                .thenReturn(java.util.List.of());
+        service.list(1, 20, null);
+        ResultSet rs = mock(ResultSet.class);
+        when(rs.getObject("update_time", OffsetDateTime.class)).thenReturn(STORED);
+
+        assertThat(mapper.getValue().mapRow(rs, 0).updateTime()).isEqualTo(STORED);
+    }
 }

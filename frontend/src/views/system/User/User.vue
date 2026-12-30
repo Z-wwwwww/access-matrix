@@ -128,7 +128,11 @@ async function fetchData() {
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
+    } else {
+      toast.error(res.data.msg || t('common.message.loadFailed'))
     }
+  } catch (e) {
+    if (isLatest()) toast.error(e.message)
   } finally {
     if (isLatest()) loading.value = false
   }
@@ -164,6 +168,7 @@ async function handleResetPwd(row) {
     if (res.data.code === 0) {
       secret.value = { ...res.data.data, email: row.email }
       toast.success(t('user.resetPassword.message.success'))
+      fetchData()   // in password mode the reset is a new version of the row
     } else {
       toast.error(res.data.msg || t('user.resetPassword.message.failed'))
     }
@@ -346,7 +351,7 @@ onMounted(() => {
       </DataTable>
     </Card>
 
-    <UserEdit v-model:open="showEdit" :user="current" @saved="fetchData" />
+    <UserEdit v-model:open="showEdit" :user="current" @saved="fetchData" @conflict="fetchData" />
 
     <!-- One-time temp-password drawer (reset result; mirrors the platform-user console) -->
     <Drawer :open="!!secret" :title="t('user.resetPassword.title')" width="max-w-md" @close="secret = null">

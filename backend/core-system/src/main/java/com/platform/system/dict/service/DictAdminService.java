@@ -76,6 +76,7 @@ public class DictAdminService {
     @Transactional
     public void updateType(String id, DictAdminDto.TypeUpdateRequest req) {
         DictEntity d = requireType(id);
+        ConcurrentEdit.requireUnchanged(req.updateTime(), d.getUpdateTime());
         if (req.nameI18n() != null) d.setNameI18n(codec.serialize(req.nameI18n()));
         if (req.remark() != null) d.setRemark(blankToNull(req.remark()));
         ConcurrentEdit.requireApplied(dictMapper.updateById(d));
@@ -134,6 +135,7 @@ public class DictAdminService {
     @Transactional
     public void updateItem(String id, DictAdminDto.ItemUpdateRequest req) {
         DictItemEntity it = requireItem(id);
+        ConcurrentEdit.requireUnchanged(req.updateTime(), it.getUpdateTime());
         // itemValue is frozen — never updated.
         if (req.labelI18n() != null) it.setLabelI18n(codec.serialize(req.labelI18n()));
         if (req.sortNo() != null) it.setSortNo(req.sortNo());
@@ -201,11 +203,12 @@ public class DictAdminService {
         Long count = itemMapper.selectCount(new QueryWrapper<DictItemEntity>()
                 .eq("mark", 1).eq("dict_code", d.getDictCode()));
         return new DictAdminDto.TypeView(d.getId(), d.getDictCode(), codec.parse(d.getNameI18n()),
-                d.getBuiltin(), d.getRemark(), count == null ? 0 : count.intValue());
+                d.getBuiltin(), d.getRemark(), count == null ? 0 : count.intValue(), d.getUpdateTime());
     }
 
     private DictAdminDto.ItemView toItemView(DictItemEntity it) {
         return new DictAdminDto.ItemView(it.getId(), it.getDictCode(), it.getItemValue(),
-                codec.parse(it.getLabelI18n()), it.getSortNo(), it.getCssClass(), it.getStatus());
+                codec.parse(it.getLabelI18n()), it.getSortNo(), it.getCssClass(), it.getStatus(),
+                it.getUpdateTime());
     }
 }

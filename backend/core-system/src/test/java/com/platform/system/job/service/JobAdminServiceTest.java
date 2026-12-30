@@ -1,5 +1,6 @@
 package com.platform.system.job.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.platform.core.common.time.AppTime;
 import com.platform.core.infrastructure.scheduling.DynamicJobScheduler;
@@ -11,17 +12,24 @@ import com.platform.system.job.dto.JobDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.beans.factory.ObjectProvider;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -133,5 +141,58 @@ class JobAdminServiceTest {
         row = job("broken", "not a cron", 1);
 
         assertThat(onlyRow().nextFireTime()).isNull();
+    }
+
+    // ─── the version the form was loaded with ───────────────────────────
+
+    private static final OffsetDateTime STORED = OffsetDateTime.parse("2026-01-01T00:00:00.123456Z");
+
+    private static JobDto.UpdateRequest cronAt4(OffsetDateTime loaded) {
+        return new JobDto.UpdateRequest(null, "0 0 4 * * *", null, null, null, loaded);
+    }
+
+    @Test
+    void update_onAnOutdatedForm_isRefused_andNothingHappens() {
+        DynamicJobScheduler scheduler = mock(DynamicJobScheduler.class);
+        build(scheduler);
+        row.setUpdateTime(STORED);
+        when(jobMapper.selectById("ULID-1")).thenReturn(row);
+
+        assertThatThrownBy(() -> service.update("ULID-1", cronAt4(STORED.minusSeconds(1))))
+                .hasMessage("error.common.concurrentEdit");
+
+        verify(jobMapper, never()).update(any(), any());
+        verifyNoInteractions(scheduler);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void update_withTheLoadedVersion_orNone_writesTheRowItRead() {
+        build(null);
+        row.setUpdateTime(STORED);
+        when(jobMapper.selectById("ULID-1")).thenReturn(row);
+        when(jobMapper.update(any(), any())).thenReturn(1);
+
+        service.update("ULID-1", cronAt4(STORED));
+        service.update("ULID-1", cronAt4(null));
+
+        ArgumentCaptor<UpdateWrapper<CoreJobEntity>> written = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(jobMapper, times(2)).update(any(), written.capture());
+        assertThat(written.getAllValues()).allSatisfy(w -> {
+            assertThat(w.getSqlSegment()).contains("update_time =");
+            assertThat(w.getParamNameValuePairs().values()).contains(STORED);
+        });
+    }
+
+    @Test
+    void update_thatLostARace_isRefused() {
+        DynamicJobScheduler scheduler = mock(DynamicJobScheduler.class);
+        build(scheduler);
+        when(jobMapper.selectById("ULID-1")).thenReturn(row);
+        when(jobMapper.update(any(), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.update("ULID-1", cronAt4(null))).hasMessage("error.common.concurrentEdit");
+
+        verifyNoInteractions(scheduler);
     }
 }

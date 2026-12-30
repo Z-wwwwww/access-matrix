@@ -122,7 +122,11 @@ async function fetchData() {
       tree.value = res.data.data || []
       // Default expand all level-1 nodes (the roots)
       tree.value.forEach(n => expanded.value.add(n.id))
+    } else {
+      toast.error(res.data.msg || t('common.message.loadFailed'))
     }
+  } catch (e) {
+    if (isLatest()) toast.error(e.message)
   } finally { if (isLatest()) loading.value = false }
 }
 
@@ -156,7 +160,8 @@ function openEdit(row) {
     name: row.name,
     sortOrder: row.sortOrder ?? 0,
     leaderUserId: row.leaderUserId || '',
-    status: row.status ?? 1
+    status: row.status ?? 1,
+    updateTime: row.updateTime
   })
   showEdit.value = true
 }
@@ -170,9 +175,10 @@ async function save() {
         name: editForm.name,
         sortOrder: editForm.sortOrder,
         leaderUserId: editForm.leaderUserId || '',
-        status: editForm.status
+        status: editForm.status,
+        updateTime: editForm.updateTime
       }
-      const r = await updateDeptApi(editForm.id, body)
+      let r = await updateDeptApi(editForm.id, body)
       // IN_USE (703) — 停用しようとした部署が SCOPE_CUSTOM ロールのデータ範囲に
       // 含まれている。確認の上 force=true で再送信（削除と同じハンドシェイク）。
       if (r.data.code === 703) {
@@ -185,9 +191,13 @@ async function save() {
           confirmText: t('common.button.confirm')
         })
         if (!forceOk) return
-        const r2 = await updateDeptApi(editForm.id, body, { force: true })
-        if (r2.data.code !== 0) { toast.error(r2.data.msg || t('dept.edit.message.updateFailed')); return }
-      } else if (r.data.code !== 0) { toast.error(r.data.msg || t('dept.edit.message.updateFailed')); return }
+        r = await updateDeptApi(editForm.id, body, { force: true })
+      }
+      if (r.data.code !== 0) {
+        toast.error(r.data.msg || t('dept.edit.message.updateFailed'))
+        if (r.data.code === 702) fetchData()   // changed by someone else: show the current rows behind the form
+        return
+      }
     } else {
       const body = {
         parentId: editForm.parentId || null,

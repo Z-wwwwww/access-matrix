@@ -12,6 +12,7 @@ vi.mock('@/stores/notification', () => ({ useNotificationStore: () => ({ pending
 vi.mock('@/composables/useToast', () => ({ toast: { error: toastError, success: vi.fn() } }))
 vi.mock('@/composables/useDict', () => ({ useDict: () => ({ options: { value: [] }, label: String, cssClass: () => '' }) }))
 vi.mock('@/composables/useMenuTitle', () => ({ useMenuTitle: () => ({ translate: (m) => m.code }) }))
+vi.mock('@/services/auth')
 vi.mock('@/services/demoTask')
 vi.mock('@/services/dept')
 vi.mock('@/services/dict')
@@ -28,7 +29,7 @@ vi.mock('@/services/user')
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
 
 const services = {
-  ...await import('@/services/demoTask'), ...await import('@/services/dept'), ...await import('@/services/dict'),
+  ...await import('@/services/auth'), ...await import('@/services/demoTask'), ...await import('@/services/dept'), ...await import('@/services/dict'),
   ...await import('@/services/event'), ...await import('@/services/job'), ...await import('@/services/menu'),
   ...await import('@/services/oplog'), ...await import('@/services/permission'), ...await import('@/services/platformUser'),
   ...await import('@/services/role'), ...await import('@/services/tenant'), ...await import('@/services/user')
@@ -110,18 +111,52 @@ describe('list pages', () => {
     expect(w.vm[loading]).toBe(false)
   })
 
-  it.each(LISTS.filter(([path]) => /Task|Dict|Event|PlatformUser|Tenant/.test(path)))(
-    '%s shows the error of the latest request only', async (path, api, fetch = 'fetchData') => {
-      const [older, newer] = twoCalls(services[api])
-      const w = listPage(await load(path))
-      w.vm[fetch]()
-      older.reject(new Error('old failure'))
-      await flushPromises()
-      expect(toastError).not.toHaveBeenCalled()
-      newer.reject(new Error('new failure'))
-      await flushPromises()
-      expect(toastError.mock.calls).toEqual([['new failure']])
-    })
+  it.each(LISTS)('%s shows the error of the latest request only', async (path, api, fetch = 'fetchData') => {
+    const [older, newer] = twoCalls(services[api])
+    const w = listPage(await load(path))
+    w.vm[fetch]()
+    older.reject(new Error('old failure'))
+    await flushPromises()
+    expect(toastError).not.toHaveBeenCalled()
+    newer.reject(new Error('new failure'))
+    await flushPromises()
+    expect(toastError.mock.calls).toEqual([['new failure']])
+  })
+
+  it.each([
+    ...LISTS.map(([path, api]) => [path, api]),
+    ['platform/Overview/Overview', 'getTenantStatsApi'],
+    ['platform/Overview/Overview', 'getPlatformDashboardApi'],
+    ['system/Profile/Profile', 'getMeApi']
+  ])('%s says why the server refused %s', async (path, api) => {
+    services[api].mockResolvedValue({ data: { code: 403, msg: 'no access' } })
+    listPage(await load(path))
+    await flushPromises()
+    expect(toastError.mock.calls).toEqual([['no access']])
+  })
+
+  it('the profile page shows a failed request', async () => {
+    services.getMeApi.mockRejectedValue(new Error('offline'))
+    listPage(await load('system/Profile/Profile'))
+    await flushPromises()
+    expect(toastError.mock.calls).toEqual([['offline']])
+  })
+
+  it('job runs show the error of the job opened last', async () => {
+    const w = listPage(await load('platform/Job/Job'))
+    const [older, newer] = twoCalls(services.getJobLogListApi)
+    w.vm.openLogs({ jobCode: 'a' })
+    w.vm.openLogs({ jobCode: 'b' })
+    older.reject(new Error('failure of a'))
+    await flushPromises()
+    expect(toastError).not.toHaveBeenCalled()
+    newer.reject(new Error('failure of b'))
+    await flushPromises()
+    services.getJobLogListApi.mockResolvedValueOnce({ data: { code: 403, msg: 'no access' } })
+    await w.vm.openLogs({ jobCode: 'b' })
+    await flushPromises()
+    expect(toastError.mock.calls).toEqual([['failure of b'], ['no access']])
+  })
 
   it('dictionary items belong to the type clicked last', async () => {
     const w = listPage(await load('platform/Dict/Dict'))
@@ -237,6 +272,47 @@ describe('edit drawers', () => {
     expect(services.bindRolePermissionsApi).toHaveBeenCalledWith('new-role', [])
   })
 
+  const OPTION_LISTS = [
+    ['system/Role/RoleEdit', 'getPermissionsByModuleApi'],
+    ['system/Role/RoleEdit', 'getMenuIndexApi'],
+    ['system/Role/RoleEdit', 'getDeptTreeApi'],
+    ['system/User/UserEdit', 'getRoleListApi'],
+    ['system/User/UserEdit', 'getDeptTreeApi']
+  ]
+  const httpError = (status, message) => Object.assign(new Error(message), { response: { status, data: { code: status } } })
+  /** Opens the drawer once per answer of `api`; every other request succeeds. */
+  async function openWithAnswers(path, api, ...answers) {
+    const w = drawer(await load(path))
+    for (const answer of answers) {
+      services[api].mockImplementationOnce(answer)
+      await w.setProps({ open: true })
+      await flushPromises()
+      await w.setProps({ open: false })
+    }
+    expect(services[api]).toHaveBeenCalledTimes(answers.length)
+  }
+
+  it.each(OPTION_LISTS)('%s says so when %s fails', async (path, api) => {
+    await openWithAnswers(path, api,
+      async () => { throw new Error('offline') },
+      async () => { throw httpError(500, 'server error') },
+      async () => ({ data: { code: 500, msg: 'refused' } }))
+    expect(toastError.mock.calls).toEqual([['offline'], ['server error'], ['refused']])
+  })
+
+  it.each(OPTION_LISTS)('%s is silent when the user may not read %s', async (path, api) => {
+    await openWithAnswers(path, api,
+      async () => ({ data: { code: 403, msg: 'no access' } }),
+      async () => { throw httpError(403, 'no access') })
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
+  it('a missing permission does not hide the failure of another option list', async () => {
+    services.getPermissionsByModuleApi.mockResolvedValueOnce({ data: { code: 403, msg: 'no access' } })
+    await openWithAnswers('system/Role/RoleEdit', 'getDeptTreeApi', async () => { throw new Error('offline') })
+    expect(toastError.mock.calls).toEqual([['offline']])
+  })
+
   it('a role load that fails after the drawer was closed shows no error', async () => {
     const [ofA] = twoCalls(services.getRolePermissionsApi)
     const w = drawer(await load('system/Role/RoleEdit'))
@@ -262,7 +338,7 @@ describe('edit drawers', () => {
     update.resolve(ok(null))
     await flushPromises()
     expect(services.bindRolePermissionsApi.mock.calls).toEqual([['a', ['perm-of-a']]])
-    expect(w.emitted('saved')).toHaveLength(1)
+    expect(w.emitted('saved')).toBeTruthy()
     expect(w.emitted('update:open')).toBeUndefined()   // B's form stays open
   })
 

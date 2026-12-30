@@ -15,7 +15,7 @@ import permissions from './generated/permissions.ja_JP.json'
 export default {
   error: {
     common: {
-      concurrentEdit: '同時に他の人が更新しました。画面を再読み込みしてからやり直してください。',
+      concurrentEdit: '他の人が先に更新したため、変更は保存されませんでした。いったん閉じて開き直してから、もう一度変更してください。',
       duplicateKey: 'その名称またはコードは既に使われています。再読み込みして別の値でお試しください。'
     },
     dict: {
@@ -29,6 +29,12 @@ export default {
       itemInUse: 'この値は既存データに使用されているため削除できません。無効化してください',
       notFound: '辞書または辞書項目が見つかりません',
       invalidValue: '不正な辞書値です'
+    },
+    job: {
+      alreadyRunning: 'このジョブは実行中です。終了してからやり直してください',
+      notFound: 'ジョブが見つかりません。削除された可能性があります。一覧を再読み込みしてください',
+      noImplementation: 'このジョブに対応するプログラムがないため実行できません',
+      schedulerUnavailable: 'スケジューラが無効か停止処理中のため、ジョブは実行されませんでした'
     },
     password: {
       tooLong: 'パスワードが長すぎます。英数字なら 72 文字、日本語なら約 24 文字までです'
@@ -161,6 +167,7 @@ export default {
       userDeleted: '(削除済)',
       userNameUnavailable: '(氏名を表示できません)',
       loading: '読み込み中',
+      loadFailed: '読み込みに失敗しました。もう一度お試しください',
       processing: '処理中...',
       sending: '送信中...',
       loginSuccessful: 'ログインしました',

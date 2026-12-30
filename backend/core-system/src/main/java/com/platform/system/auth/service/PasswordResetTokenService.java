@@ -1,5 +1,6 @@
 package com.platform.system.auth.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.platform.core.common.error.BusinessException;
 import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.id.IdGenerator;
@@ -132,6 +133,17 @@ public class PasswordResetTokenService {
         row.setUsedAt(now);
         log.info("[reset] consumed token for user {} (tenant {})", row.getUserId(), row.getTenantId());
         return row;
+    }
+
+    /**
+     * Close every open reset link of a user who is being deleted. By {@code mark}, not
+     * {@code used_at}: a used token means "this account moved off SSO"
+     * ({@link PasswordResetTokenMapper#countConsumedByUser}).
+     */
+    public void closeOpen(String tenantId, String userId) {
+        mapper.update(null, new UpdateWrapper<PasswordResetTokenEntity>()
+                .eq("tenant_id", tenantId).eq("user_id", userId).eq("mark", 1).isNull("used_at")
+                .set("mark", 0).set("update_time", OffsetDateTime.now()));
     }
 
     private String randomToken() {

@@ -2,6 +2,9 @@ package com.platform.core.infrastructure.scheduling;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.platform.core.common.context.RequestContext;
+import com.platform.core.common.error.BusinessException;
+import com.platform.core.common.error.ErrorCode;
+import com.platform.core.common.scheduling.ScheduledJob;
 import com.platform.core.common.scheduling.TriggerType;
 import com.platform.core.common.time.AppTime;
 import com.platform.core.infrastructure.scheduling.entity.CoreJobEntity;
@@ -112,10 +115,19 @@ public class DynamicJobScheduler {
 
     /**
      * 即時実行（run-now）。cron スケジュール登録表には一切触れないので排程は乱れない。
-     * 別スレッドで包装器を回し、{@code trigger_type=manual} で記録する。
+     * ロックまでは呼び出しスレッドで取り、実行だけ別スレッドに渡す（{@code trigger_type=manual}）。
+     *
+     * @throws BusinessException 始められない理由（i18n キー）
      */
-    public void runNow(String jobCode, String tenantId, String triggeredBy) {
-        taskScheduler.execute(() -> wrapper.execute(jobCode, tenantId, TriggerType.MANUAL, triggeredBy));
+    public void runNow(CoreJobEntity config, String triggeredBy) {
+        ScheduledJob job = wrapper.claim(config);
+        try {
+            taskScheduler.execute(() -> wrapper.run(job, config, TriggerType.MANUAL, triggeredBy));
+        } catch (RuntimeException e) {   // シャットダウン中は受け付けられない
+            wrapper.release(config);
+            log.warn("[scheduler] run-now of '{}' rejected: {}", config.getJobCode(), e.toString());
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "error.job.schedulerUnavailable");
+        }
     }
 
     /** UI 表示用：cron 式から次回発火時刻を即時計算（DB には保存しない）。

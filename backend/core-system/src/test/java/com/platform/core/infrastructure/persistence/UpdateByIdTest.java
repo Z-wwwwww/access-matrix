@@ -97,10 +97,11 @@ class UpdateByIdTest {
     }
 
     @Test
-    void theSameLoadedEntityCanBeSavedTwice() {
+    void theSavedEntityCarriesTheNewVersion_soItCanBeSavedAgain() {
         UserEntity u = loaded();
 
         assertThat(mapper.updateById(u)).isEqualTo(1);
+        assertThat(u.getUpdateTime()).isEqualTo(storedVersion).isAfter(LOADED);
         assertThat(mapper.updateById(u)).isEqualTo(1);
     }
 

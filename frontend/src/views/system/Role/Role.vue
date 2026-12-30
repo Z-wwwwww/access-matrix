@@ -53,7 +53,11 @@ async function fetchData() {
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
+    } else {
+      toast.error(res.data.msg || t('common.message.loadFailed'))
     }
+  } catch (e) {
+    if (isLatest()) toast.error(e.message)
   } finally { if (isLatest()) loading.value = false }
 }
 
@@ -168,6 +172,6 @@ onMounted(fetchData)
       </DataTable>
     </Card>
 
-    <RoleEdit v-model:open="showEdit" :role="current" @saved="fetchData" />
+    <RoleEdit v-model:open="showEdit" :role="current" @saved="fetchData" @conflict="fetchData" />
   </div>
 </template>

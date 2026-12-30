@@ -177,4 +177,17 @@ class InviteTokenServiceTest {
         String b = service.mint("acme", "u2", "kc2");
         assertThat(a).isNotEqualTo(b);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void closeOpen_marksTheUsersUnusedInvitesAsUsed() {
+        service.closeOpen("acme", "ulid-user");
+
+        ArgumentCaptor<UpdateWrapper<UserInviteEntity>> cap = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(inviteMapper).update(any(), cap.capture());
+        UpdateWrapper<UserInviteEntity> w = cap.getValue();
+        assertThat(w.getSqlSegment()).contains("tenant_id =", "user_id =", "used_at IS NULL");
+        assertThat(w.getSqlSet()).contains("used_at=").doesNotContain("mark=");
+        assertThat(w.getParamNameValuePairs().values()).contains("acme", "ulid-user");
+    }
 }

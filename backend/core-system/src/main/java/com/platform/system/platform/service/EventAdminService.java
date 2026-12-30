@@ -8,6 +8,7 @@ import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.result.PageResult;
 import com.platform.core.infrastructure.event.entity.DomainEventEntity;
 import com.platform.core.infrastructure.event.mapper.DomainEventMapper;
+import com.platform.core.infrastructure.persistence.KeywordSearch;
 import com.platform.system.platform.dto.EventDto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,11 +62,7 @@ public class EventAdminService {
         if (aggregateType != null && !aggregateType.isBlank()) {
             w.eq("aggregate_type", aggregateType);
         }
-        if (keyword != null && !keyword.isBlank()) {
-            w.and(q -> q.like("aggregate_id", keyword)
-                    .or().like("event_type", keyword)
-                    .or().like("trace_id", keyword));
-        }
+        KeywordSearch.apply(w, keyword, "aggregate_id", "event_type", "trace_id");
         Page<DomainEventEntity> result = mapper.selectPage(p, w);
         List<EventDto.View> records = result.getRecords().stream().map(EventAdminService::toView).toList();
         return PageResult.of(records, result.getTotal(), page, size);

@@ -1,6 +1,7 @@
 package com.platform.core.infrastructure.scheduling;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.scheduling.JobContext;
 import com.platform.core.common.scheduling.ScheduledJob;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -25,6 +27,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -122,5 +125,31 @@ class JobExecutionWrapperFailurePathTest {
         verify(job).execute(any(JobContext.class));
         verify(lockService).release(LOCK);
         assertThat(RequestContext.current()).isNull();
+    }
+
+    @Test
+    void aCronFireThatCannotStartIsSkippedSilently() throws Exception {
+        when(lockService.tryAcquire(eq(LOCK), anyInt())).thenReturn(false);
+        wrapper.execute(CODE, TENANT, TriggerType.CRON, null);
+
+        when(registry.find(CODE)).thenReturn(Optional.empty());
+        wrapper.execute(CODE, TENANT, TriggerType.CRON, null);
+
+        verify(job, never()).execute(any());
+        verify(logMapper, never()).insert(any(CoreJobLogEntity.class));
+        verify(lockService, never()).release(LOCK);
+    }
+
+    /** Otherwise the edit form of a job that runs every minute would always be outdated. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void recordingARunIsNotAnEdit() {
+        when(logMapper.insert(any(CoreJobLogEntity.class))).thenReturn(1);
+
+        wrapper.execute(CODE, TENANT, TriggerType.CRON, null);
+
+        ArgumentCaptor<UpdateWrapper<CoreJobEntity>> result = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(jobMapper).update(eq(null), result.capture());
+        assertThat(result.getValue().getSqlSet()).contains("last_status").doesNotContain("update_time");
     }
 }

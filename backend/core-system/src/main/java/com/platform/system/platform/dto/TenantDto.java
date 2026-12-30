@@ -89,7 +89,9 @@ public final class TenantDto {
      */
     public record UpdateRequest(
             @NotBlank @Size(max = 128) String displayName,
-            @Email @Size(max = 255) String contactEmail
+            @Email @Size(max = 255) String contactEmail,
+            // The version the form was loaded with, null = not checked (ConcurrentEdit.requireUnchanged).
+            OffsetDateTime updateTime
     ) {}
 
     /**
