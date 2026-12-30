@@ -61,3 +61,6 @@ app.use(VueQueryPlugin, { queryClient })
 registerPermissionDirectives(app)
 
 app.mount('#app')
+
+// Not awaited and allowed to fail: without it the text shows in a system font.
+import('./styles/fonts.css').catch(() => {})

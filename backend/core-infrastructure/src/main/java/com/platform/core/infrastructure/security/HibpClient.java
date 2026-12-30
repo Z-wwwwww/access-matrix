@@ -29,12 +29,15 @@ public class HibpClient {
                 .build();
     }
 
+    public enum Result { NOT_FOUND, BREACHED, UNAVAILABLE }
+
     /**
-     * Returns true if the password has been seen in a breach (>=1 occurrence).
-     * On HIBP unreachable: returns !failOpenOnHibpError.
+     * Has this password been seen in a breach (>=1 occurrence)? {@code UNAVAILABLE} when HIBP
+     * gave no answer; whether that refuses the password is the caller's decision
+     * ({@code failOpenOnHibpError}).
      */
-    public boolean isCompromised(String plain) {
-        if (!cfg.hibpEnabled() || plain == null || plain.isEmpty()) return false;
+    public Result check(String plain) {
+        if (!cfg.hibpEnabled() || plain == null || plain.isEmpty()) return Result.NOT_FOUND;
         try {
             String sha1 = sha1Hex(plain).toUpperCase();
             String prefix = sha1.substring(0, 5);
@@ -50,7 +53,7 @@ public class HibpClient {
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {
                 log.warn("HIBP returned status {}", resp.statusCode());
-                return !cfg.failOpenOnHibpError();
+                return Result.UNAVAILABLE;
             }
             for (String line : resp.body().split("\r?\n")) {
                 int sep = line.indexOf(':');
@@ -59,16 +62,17 @@ public class HibpClient {
                 if (hashSuffix.equalsIgnoreCase(suffix)) {
                     String countStr = line.substring(sep + 1).trim();
                     try {
-                        return Integer.parseInt(countStr) > 0;
+                        return Integer.parseInt(countStr) > 0 ? Result.BREACHED : Result.NOT_FOUND;
                     } catch (NumberFormatException ignored) {
-                        return true;
+                        return Result.BREACHED;
                     }
                 }
             }
-            return false;
+            return Result.NOT_FOUND;
         } catch (Exception e) {
-            log.warn("HIBP query failed: {}", e.getMessage());
-            return !cfg.failOpenOnHibpError();
+            // toString: a timeout or refused connection often has no message at all.
+            log.warn("HIBP query failed: {}", e.toString());
+            return Result.UNAVAILABLE;
         }
     }
 

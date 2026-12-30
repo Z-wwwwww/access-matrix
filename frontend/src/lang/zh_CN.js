@@ -30,7 +30,9 @@ export default {
       schedulerUnavailable: '调度器未启用或正在停止，任务没有执行'
     },
     password: {
-      tooLong: '密码过长：最多 72 个字母或数字，约合 24 个汉字'
+      tooLong: '密码过长：最多 72 个字母或数字，约合 24 个汉字',
+      breached: '该密码曾在公开的数据泄露中出现过，请换一个密码',
+      checkUnavailable: '暂时无法检查该密码是否泄露过，密码没有保存，请稍后再试'
     },
     passwordReset: {
       notApplied: '密码未能保存。此重置链接已被使用，请联系管理员重新发送。'

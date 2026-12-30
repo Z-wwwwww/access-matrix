@@ -13,6 +13,10 @@ export default defineConfig(({ mode }) => {
         '@': fileURLToPath(new URL('./src', import.meta.url))
       }
     },
+    build: {
+      // Small font files stay files: `font-src 'self'` refuses fonts inlined as data: URLs.
+      assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined)
+    },
     server: {
       // 5273 = new frontend (legacy javaweb-ui-pms uses Vite's default 5173).
       port: 5273,

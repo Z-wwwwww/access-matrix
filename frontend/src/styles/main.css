@@ -117,15 +117,15 @@
      JP face lacks still resolve to a Noto sibling rather than the OS fallback
      (which differs in weight and breaks visual consistency). Per-locale
      overrides below (:lang) promote the matching Chinese face to the front. */
-  --font-sans: 'Noto Sans JP', 'Noto Sans SC', 'Noto Sans TC', sans-serif;
-  --font-serif: 'Noto Serif JP', serif;
-  /* Mono stack: prefer JetBrains Mono (loaded via index.html), then OS-native
+  --font-sans: 'Noto Sans JP Variable', 'Noto Sans SC Variable', 'Noto Sans TC Variable', sans-serif;
+  --font-serif: 'Noto Serif JP Variable', serif;
+  /* Mono stack: prefer JetBrains Mono (loaded via fonts.css), then OS-native
      monospace fonts (SF Mono on macOS, Cascadia Code on Win11, etc.).
      `ui-monospace` is the modern keyword that picks the OS-recommended mono
      face automatically. Avoid the bare `monospace` fallback alone — on some
      Windows + CJK locales it resolves to Courier New / Mincho-mono, which
      looks dated and inconsistent with the rest of the UI. */
-  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code',
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', 'Cascadia Code',
                'Cascadia Mono', 'Source Code Pro', Menlo, Consolas,
                'DejaVu Sans Mono', monospace;
 
@@ -194,17 +194,17 @@
    Chinese hanzi and Japanese kanji overlap in Unicode, so a JP-only stack
    renders the glyphs Noto Sans JP covers in that face and silently falls the
    rest back to the OS Chinese font — two faces, two weights, one sentence.
-   Promote the matching Chinese Noto face (loaded via index.html) to the front
+   Promote the matching Chinese Noto face (loaded via fonts.css) to the front
    per <html lang>, so Chinese text renders entirely in one consistent face.
    `html:lang(...)` (0,1,1) outranks @theme's `:root` (0,1,0), and because
    these are custom-property overrides they cascade to every element that
    resolves `font-sans`. lang/index.js keeps <html lang> in sync with the i18n
    locale (zh_CN→zh-Hans, zh_TW→zh-Hant). */
 html:lang(zh-Hans) {
-  --font-sans: 'Noto Sans SC', 'Noto Sans JP', sans-serif;
+  --font-sans: 'Noto Sans SC Variable', 'Noto Sans JP Variable', sans-serif;
 }
 html:lang(zh-Hant) {
-  --font-sans: 'Noto Sans TC', 'Noto Sans JP', sans-serif;
+  --font-sans: 'Noto Sans TC Variable', 'Noto Sans JP Variable', sans-serif;
 }
 
 /* ── Base layer ── */

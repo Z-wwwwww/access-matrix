@@ -16,6 +16,11 @@
     "test:e2e:ui": "playwright test --ui"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "@fontsource-variable/noto-sans-jp": "^6.0.1",
+    "@fontsource-variable/noto-sans-sc": "^6.0.1",
+    "@fontsource-variable/noto-sans-tc": "^6.0.1",
+    "@fontsource-variable/noto-serif-jp": "^6.0.1",
     "@tanstack/vue-query": "^5.60.0",
     "axios": "^1.9.0",
     "class-variance-authority": "^0.7.1",

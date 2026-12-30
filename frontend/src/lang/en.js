@@ -30,7 +30,9 @@ export default {
       schedulerUnavailable: 'The scheduler is disabled or shutting down. The job was not run.'
     },
     password: {
-      tooLong: 'Password too long: at most 72 letters or digits, or about 24 Chinese characters'
+      tooLong: 'Password too long: at most 72 letters or digits, or about 24 Chinese characters',
+      breached: 'This password has appeared in a known data leak. Please choose a different one.',
+      checkUnavailable: 'The password could not be checked against known data leaks right now, so it was not saved. Please try again later.'
     },
     passwordReset: {
       notApplied: 'The password could not be saved. Your reset link has been used up — ask an administrator for a new one.'

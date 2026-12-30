@@ -30,7 +30,9 @@ export default {
       schedulerUnavailable: '排程器未啟用或正在停止，任務沒有執行'
     },
     password: {
-      tooLong: '密碼過長：最多 72 個字母或數字，約合 24 個中文字'
+      tooLong: '密碼過長：最多 72 個字母或數字，約合 24 個中文字',
+      breached: '此密碼曾出現在公開的資料外洩中，請換一個密碼',
+      checkUnavailable: '暫時無法檢查此密碼是否外洩過，密碼沒有儲存，請稍後再試'
     },
     passwordReset: {
       notApplied: '密碼未能儲存。此重設連結已被使用，請聯絡管理員重新發送。'

@@ -54,9 +54,14 @@ public class PasswordPolicyService {
         if (cfg.requireSymbol() && !hasSymbol)
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Password must contain a symbol");
 
-        if (cfg.hibpEnabled() && hibp.isCompromised(password)) {
-            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
-                    "Password has appeared in a public breach corpus — choose a different one");
+        if (cfg.hibpEnabled()) {
+            HibpClient.Result breach = hibp.check(password);
+            if (breach == HibpClient.Result.BREACHED) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED, "error.password.breached");
+            }
+            if (breach == HibpClient.Result.UNAVAILABLE && !cfg.failOpenOnHibpError()) {
+                throw new BusinessException(ErrorCode.EXTERNAL_SERVICE_ERROR, "error.password.checkUnavailable");
+            }
         }
     }
 }

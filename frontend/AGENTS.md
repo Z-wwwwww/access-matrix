@@ -23,6 +23,7 @@ npm run test     # Vitest
 - class-variance-authority (CVA), clsx, tailwind-merge
 - ECharts 6 + vue-echarts
 - lucide-vue-next (icons)
+- Web fonts: `@fontsource-variable/*` via `src/styles/fonts.css` — never a `<link>` / `@import` to an outside host, it blocks the first paint where that host is slow
 - Vue Router 4
 - Pinia
 - Axios (global interceptors in src/services/request.js)

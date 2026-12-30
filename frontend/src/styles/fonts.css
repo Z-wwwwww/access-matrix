@@ -1,0 +1,16 @@
+/* Web fonts, served with the app: no request leaves the deployment.
+   Each face is split by unicode-range, so a page only downloads the files its text needs.
+   main.js loads this sheet after the app's own CSS: the first paint does not wait for it. */
+@import '@fontsource-variable/noto-sans-jp/wght.css';
+@import '@fontsource-variable/noto-sans-sc/wght.css';
+@import '@fontsource-variable/noto-sans-tc/wght.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
+
+/* Only the "Access Matrix" wordmark on the sign-in pages is set in serif: Latin is enough. */
+@font-face {
+  font-family: 'Noto Serif JP Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url('@fontsource-variable/noto-serif-jp/files/noto-serif-jp-latin-wght-normal.woff2') format('woff2-variations');
+}
