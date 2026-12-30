@@ -2,6 +2,7 @@
 import { reactive, ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useConfirm } from '@/composables/useConfirm'
 import { useDict } from '@/composables/useDict'
 import { useAuthStore } from '@/stores/auth'
@@ -52,6 +53,8 @@ const editTarget = ref(null)
 const supportTarget = ref(null)
 const hardDeleteTarget = ref(null)
 const resendTarget = ref(null)
+/** A support-session / resend-invite request is running (their dialogs only emit). */
+const submitting = ref(false)
 const drawerTenant = ref(null)
 
 // ── Derived ────────────────────────────────────────────────────────────────
@@ -114,7 +117,9 @@ function relTime(iso) {
 const fmtAbs = (iso) => (iso ? toJSTDateTimeDisp(iso) : '')
 
 // ── Data fetching ──────────────────────────────────────────────────────────
+const startRequest = useLatestRequest()
 async function fetchData() {
+  const isLatest = startRequest()
   loading.value = true
   try {
     const res = await listTenantsApi({
@@ -123,6 +128,7 @@ async function fetchData() {
       keyword: search.keyword || undefined,
       status: statusFilter.value === 'all' ? undefined : statusFilter.value
     })
+    if (!isLatest()) return
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
@@ -130,9 +136,9 @@ async function fetchData() {
       toast.error(res.data.msg || t('platform.tenant.message.loadFailed'))
     }
   } catch (e) {
-    toast.error(e.message)
+    if (isLatest()) toast.error(e.message)
   } finally {
-    loading.value = false
+    if (isLatest()) loading.value = false
   }
 }
 
@@ -222,6 +228,7 @@ async function handleResume(row) {
 }
 
 async function handleSupportSession({ row, reason }) {
+  submitting.value = true
   try {
     const res = await startSupportSessionApi(row.id, reason)
     if (res.data.code === 0) {
@@ -239,10 +246,13 @@ async function handleSupportSession({ row, reason }) {
     }
   } catch (e) {
     toast.error(e.message || t('platform.tenant.support.message.startFailed'))
+  } finally {
+    submitting.value = false
   }
 }
 
 async function handleResendInvite({ row, email }) {
+  submitting.value = true
   try {
     const res = await resendInviteApi(row.id, email)
     if (res.data.code === 0) {
@@ -254,6 +264,8 @@ async function handleResendInvite({ row, email }) {
     }
   } catch (e) {
     toast.error(e.message || t('platform.tenant.resendInvite.message.failed'))
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -559,10 +571,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <!-- ── Dialogs ───────────────────────────────────────────────────── -->
     <TenantCreate v-model:open="showCreate" @saved="refreshAll" />
     <TenantEdit :row="editTarget" @close="editTarget = null" @saved="() => { editTarget = null; refreshAll() }" />
-    <TenantSupportSession :row="supportTarget" @close="supportTarget = null" @start="handleSupportSession" />
+    <TenantSupportSession :row="supportTarget" :submitting="submitting" @close="supportTarget = null" @start="handleSupportSession" />
     <TenantHardDelete :row="hardDeleteTarget" @close="hardDeleteTarget = null"
                       @deleted="() => { hardDeleteTarget = null; drawerTenant = null; refreshAll() }" />
-    <TenantResendInvite :row="resendTarget" @close="resendTarget = null" @resend="handleResendInvite" />
+    <TenantResendInvite :row="resendTarget" :submitting="submitting" @close="resendTarget = null" @resend="handleResendInvite" />
   </div>
 </template>
 

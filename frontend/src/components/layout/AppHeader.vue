@@ -234,7 +234,7 @@ onBeforeUnmount(() => {
               <span class="h-full w-1/3" :style="{ backgroundColor: opt.swatch.card }" />
               <span class="h-full w-1/3" :style="{ backgroundColor: opt.swatch.primary }" />
             </span>
-            <span class="flex-1 truncate">{{ opt.label }}</span>
+            <span class="flex-1 truncate">{{ t(`layout.palette.${opt.value}`) }}</span>
             <Check
               v-if="opt.value === palette"
               :size="14"

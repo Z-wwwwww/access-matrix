@@ -25,6 +25,7 @@ import { loginApi, refreshApi, logoutApi, getMeApi } from '@/services/auth'
 import { decodeJwt } from '@/utils/jwt-decode'
 import { keycloakLogoutUrl, oidcConfig, isSsoReachable, refreshTokens } from '@/utils/oidc'
 import { clearTenantCache } from '@/utils/tenant'
+import i18n from '@/lang'
 
 const ACCESS_KEY = 'access_token'
 const ID_TOKEN_KEY = 'id_token'
@@ -128,7 +129,7 @@ export const useAuthStore = defineStore('auth', () => {
     // a KC refresh would silently swap it back to the ops identity while
     // tenant_id still points at the support tenant. Fail instead — the 401
     // path then bounces to login, same as an expired support session always did.
-    if (isSupportSession.value) throw new Error('support session expired')
+    if (isSupportSession.value) throw new Error(i18n.global.t('common.message.sessionExpired'))
 
     if (kcRefreshToken.value && oidcConfig().enabled) {
       let t
@@ -149,7 +150,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     const res = await refreshApi()
     if (res.data.code === 0) setAccessToken(res.data.data.access_token)
-    else throw new Error(res.data.msg || 'refresh failed')
+    else throw new Error(res.data.msg || i18n.global.t('common.message.sessionExpired'))
   }
 
   // ─── Proactive KC refresh ─────────────────────────────────────────
@@ -274,7 +275,7 @@ export const useAuthStore = defineStore('auth', () => {
    */
   function enterSupportSession(supportToken, info) {
     if (localStorage.getItem(SUPPORT_ORIG_ACCESS_KEY)) {
-      throw new Error('already in a support session — terminate the current one first')
+      throw new Error(i18n.global.t('platform.tenant.support.message.alreadyActive'))
     }
     // Stash originals.
     const origAccess = localStorage.getItem(ACCESS_KEY) || ''

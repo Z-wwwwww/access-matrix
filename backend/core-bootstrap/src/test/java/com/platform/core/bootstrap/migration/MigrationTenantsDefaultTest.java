@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>It defaulted to {@code default} in two independent places — the
  * {@code application.yml} placeholder and {@link PasswordToSsoMigrationRunner}'s
  * {@code @Value} — and that tenant stopped existing when V25 renamed it to
- * {@code demo} ({@code core_tenant} holds demo / system / sozonext, no default).
+ * {@code demo} ({@code core_tenant} holds demo / system / acme, no default).
  * The one-shot auth migration is gated on {@code run-on-startup}, so the damage
  * needed an operator to enable it without setting the tenant list: the runner
  * then split a non-empty CSV, skipped its own "nothing to do" guard, migrated a

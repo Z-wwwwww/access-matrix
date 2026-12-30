@@ -7,6 +7,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Drawer from '@/components/ui/Drawer.vue'
 import { DataTable } from '@/components/shared/DataTable'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useConfirm } from '@/composables/useConfirm'
 import { toJSTDateTimeDisp } from '@/lib/date'
 import { Search, RotateCcw, Eye, RefreshCw } from 'lucide-vue-next'
@@ -70,7 +71,9 @@ function prettyPayload(raw) {
   }
 }
 
+const startRequest = useLatestRequest()
 async function fetchData() {
+  const isLatest = startRequest()
   loading.value = true
   try {
     const res = await listEventsApi({
@@ -80,6 +83,7 @@ async function fetchData() {
       eventType: search.eventType || undefined,
       keyword: search.keyword || undefined
     })
+    if (!isLatest()) return
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
@@ -87,9 +91,9 @@ async function fetchData() {
       toast.error(res.data.msg || t('platform.event.message.loadFailed'))
     }
   } catch (e) {
-    toast.error(e.message)
+    if (isLatest()) toast.error(e.message)
   } finally {
-    loading.value = false
+    if (isLatest()) loading.value = false
   }
 }
 
@@ -108,11 +112,14 @@ function pickState(v) {
   applySearch()
 }
 
+const startDetail = useLatestRequest()
 async function openDetail(row) {
+  const isLatest = startDetail()
   detailLoading.value = true
   detail.value = { id: row.id }   // open the drawer immediately
   try {
     const res = await getEventApi(row.id)
+    if (!isLatest()) return
     if (res.data.code === 0) {
       detail.value = res.data.data
     } else {
@@ -120,11 +127,16 @@ async function openDetail(row) {
       detail.value = null
     }
   } catch (e) {
+    if (!isLatest()) return
     toast.error(e.message)
     detail.value = null
   } finally {
-    detailLoading.value = false
+    if (isLatest()) detailLoading.value = false
   }
+}
+function closeDetail() {
+  startDetail()   // an answer still on its way would open the drawer again
+  detail.value = null
 }
 
 async function handleRedrive(row) {
@@ -265,7 +277,7 @@ onMounted(fetchData)
 
     <!-- Detail drawer -->
     <Drawer :open="!!detail" :title="t('platform.event.drawer.title')" width="max-w-xl"
-            @close="detail = null">
+            @close="closeDetail">
       <div v-if="detail" class="space-y-3 text-sm">
         <div class="grid grid-cols-3 gap-2">
           <div class="text-muted-foreground">{{ t('platform.event.column.eventType') }}</div>
@@ -307,10 +319,10 @@ onMounted(fetchData)
         <button v-if="detail && detail.dispatchState === 2"
                 v-permission="'platform:event:redrive'"
                 class="h-9 px-3 rounded bg-primary text-primary-foreground text-sm inline-flex items-center gap-1"
-                @click="() => { const r = detail; detail = null; handleRedrive(r) }">
+                @click="() => { const r = detail; closeDetail(); handleRedrive(r) }">
           <RefreshCw class="size-4" /> {{ t('platform.event.tooltip.redrive') }}
         </button>
-        <button class="h-9 px-3 rounded border border-border text-sm" @click="detail = null">
+        <button class="h-9 px-3 rounded border border-border text-sm" @click="closeDetail">
           {{ t('common.button.close') }}
         </button>
       </template>

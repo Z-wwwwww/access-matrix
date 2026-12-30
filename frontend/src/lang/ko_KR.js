@@ -23,6 +23,9 @@ export default {
       notFound: '사전 또는 항목을 찾을 수 없습니다',
       invalidValue: '잘못된 사전 값입니다'
     },
+    password: {
+      tooLong: '비밀번호가 너무 깁니다. 영문·숫자는 최대 72자, 한글은 약 24자까지 가능합니다'
+    },
     passwordReset: {
       notApplied: '비밀번호를 저장하지 못했습니다. 이 재설정 링크는 이미 사용되었습니다. 관리자에게 재발급을 요청하세요.'
     },
@@ -148,11 +151,14 @@ export default {
       saveSuccessful: '저장되었습니다',
       saveFailed: '저장에 실패했습니다',
       deleteSuccessful: '삭제되었습니다',
+      userDeleted: '(삭제됨)',
+      userNameUnavailable: '(이름을 표시할 수 없음)',
       loading: '로딩 중',
       processing: '처리 중...',
       sending: '전송 중...',
       loginSuccessful: '로그인되었습니다',
       networkError: '네트워크 오류',
+      serverError: '서버 오류',
       sessionExpired: '세션이 만료되었습니다',
       operationSuccessful: '작업이 완료되었습니다',
       operationFailed: '작업에 실패했습니다',
@@ -188,6 +194,13 @@ export default {
   },
 
   layout: {
+    palette: {
+      warm: '테라코타',
+      brick: '벽돌색',
+      ochre: '황토색',
+      pine: '파인 그린',
+      slate: '회보라'
+    },
     header: {
       profile: '프로필',
       password: '비밀번호 변경',
@@ -252,7 +265,11 @@ export default {
       loginFailed: '로그인에 실패했습니다',
       sessionExpired: '세션이 만료되었거나 로그아웃되었습니다. 다시 로그인하세요.',
       noAccess: '계정에 아직 접근 가능한 페이지가 없습니다. 관리자에게 역할 할당을 요청하세요.',
-      ssoFailed: 'SSO 로그인 실패'
+      ssoFailed: 'SSO 로그인 실패',
+      ssoMisconfigured: 'SSO 설정이 올바르지 않습니다. 관리자에게 문의하세요.',
+      ssoAttemptInvalid: '이번 로그인 시도는 더 이상 유효하지 않습니다. 다시 로그인하세요.',
+      ssoReturning: '로그인 페이지로 돌아갑니다…',
+      profileFailed: '사용자 정보를 불러오지 못했습니다'
     }
   },
 
@@ -300,7 +317,7 @@ export default {
         usernamePlaceholder: 'ops2',
         usernameHint: '소문자 영숫자 / 하이픈 / 밑줄. 생성 후 변경 불가.',
         displayNamePlaceholder: '운영 담당',
-        emailPlaceholder: 'ops2@example.com',
+        emailPlaceholder: "ops2{'@'}example.com",
         creating: '생성 중...',
         doneIntro: '"{username}" 생성됨.',
         emailSent: '로그인 정보 메일을 {email}(으)로 발송했습니다(로그인 주소·사용자명·임시 비밀번호 포함; 로그인 후 변경 필요).',
@@ -423,7 +440,7 @@ export default {
         placeholder: {
           tenantCode: 'acme',
           displayName: 'Acme 주식회사',
-          contactEmail: 'admin@acme.example',
+          contactEmail: "admin{'@'}acme.example",
           adminUsername: 'admin'
         },
         hint: {
@@ -434,7 +451,7 @@ export default {
         error: {
           invalidCode: '테넌트 코드는 소문자 RFC1035 레이블이어야 합니다(소문자 영숫자·하이픈)',
           missingDisplayName: '표시명을 입력해 주세요',
-          invalidAdminUsername: '관리자 사용자명은 소문자로 시작하고 소문자 영숫자·하이픈·밑줄만 사용할 수 있습니다'
+          invalidAdminUsername: '관리자 사용자명은 3~64자이며 소문자/숫자로 시작하고 소문자·숫자·하이픈·밑줄만 사용할 수 있습니다'
         },
         saving: '저장 중...'
       },
@@ -515,6 +532,7 @@ export default {
         },
         message: {
           started: '지원 세션을 시작했습니다({tenantCode})',
+          alreadyActive: '이미 진행 중인 지원 세션이 있습니다. 종료한 뒤 새 세션을 시작하세요',
           startFailed: '지원 세션 시작 실패',
           terminated: '지원 세션을 종료했습니다'
         }
@@ -527,7 +545,7 @@ export default {
           title: '관리자 초대 재전송',
           body: '"{displayName}"({tenantCode}) 관리자에게 온보딩 초대를 다시 보냅니다.',
           emailLabel: '받는 사람',
-          emailPlaceholder: 'admin@example.com',
+          emailPlaceholder: "admin{'@'}example.com",
           emailHint: '현재 연락 이메일이 채워져 있습니다. 잘못된 주소는 수정하세요(사용자·Keycloak·테넌트 연락처를 갱신). 그대로 두면 재전송만 합니다.',
           tokenNote: '새 초대 링크가 발급되며 이전 링크는 무효가 됩니다.',
           activatedNote: '관리자가 아직 활성화하지 않은 경우에만 작동합니다.',
@@ -789,6 +807,7 @@ export default {
       },
       message: {
         noRoles: '역할이 없습니다',
+        usernameTooShort: '로그인 ID는 3자 이상이어야 합니다',
         saving: '저장 중...',
         updateFailed: '업데이트 실패',
         createFailed: '생성 실패',
@@ -918,8 +937,6 @@ export default {
     },
     message: {
       noDepts: '부서가 없습니다',
-      loadUsersFailed: '사용자 목록 가져오기 실패',
-      userDeleted: '(삭제됨)',
       deleteFailed: '삭제 실패'
     },
     tooltip: {
@@ -1048,7 +1065,22 @@ export default {
     icon: {
       selectPlaceholder: '아이콘 선택',
       searchPlaceholder: '아이콘 검색...',
-      noResults: '일치하는 아이콘이 없습니다'
+      noResults: '일치하는 아이콘이 없습니다',
+      category: {
+        general: '일반',
+        security: '사용자·보안',
+        file: '파일·폴더',
+        notification: '알림·메시지',
+        action: '동작',
+        direction: '방향',
+        status: '상태',
+        date: '날짜·시간',
+        business: '비즈니스',
+        device: '기기·기술',
+        media: '미디어',
+        living: '호텔·생활',
+        shape: '도형'
+      }
     }
   },
 

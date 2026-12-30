@@ -150,7 +150,7 @@ onBeforeUnmount(() => {
             <div class="w-[130px] shrink-0 border-r border-border overflow-y-auto py-1">
               <button
                 v-for="(cat, idx) in filteredCategories"
-                :key="cat.label"
+                :key="cat.key"
                 type="button"
                 class="w-full px-3 py-1.5 text-left text-xs transition-colors truncate"
                 :class="activeCategory === idx
@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
                   : 'text-muted-foreground hover:text-foreground hover:bg-muted'"
                 @click="activeCategory = idx"
               >
-                {{ cat.label }}
+                {{ t(`picker.icon.category.${cat.key}`) }}
               </button>
             </div>
 

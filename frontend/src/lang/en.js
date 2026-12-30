@@ -23,6 +23,9 @@ export default {
       notFound: 'Dictionary or item not found',
       invalidValue: 'Invalid dictionary value'
     },
+    password: {
+      tooLong: 'Password too long: at most 72 letters or digits, or about 24 Chinese characters'
+    },
     passwordReset: {
       notApplied: 'The password could not be saved. Your reset link has been used up — ask an administrator for a new one.'
     },
@@ -148,11 +151,14 @@ export default {
       saveSuccessful: 'Saved successfully',
       saveFailed: 'Save failed',
       deleteSuccessful: 'Deleted successfully',
+      userDeleted: '(deleted)',
+      userNameUnavailable: '(name unavailable)',
       loading: 'Loading',
       processing: 'Processing...',
       sending: 'Sending...',
       loginSuccessful: 'Logged in',
       networkError: 'Network error',
+      serverError: 'Server error',
       sessionExpired: 'Session expired',
       operationSuccessful: 'Operation successful',
       operationFailed: 'Operation failed',
@@ -188,6 +194,13 @@ export default {
   },
 
   layout: {
+    palette: {
+      warm: 'Terracotta',
+      brick: 'Brick red',
+      ochre: 'Ochre',
+      pine: 'Pine green',
+      slate: 'Muted purple'
+    },
     header: {
       profile: 'Profile',
       password: 'Change password',
@@ -252,7 +265,11 @@ export default {
       loginFailed: 'Login failed',
       sessionExpired: 'Your session has expired or was signed out. Please sign in again.',
       noAccess: 'Your account has no accessible pages yet. Please contact your administrator to be assigned a role.',
-      ssoFailed: 'SSO sign-in failed'
+      ssoFailed: 'SSO sign-in failed',
+      ssoMisconfigured: 'SSO is not set up correctly. Please contact your administrator.',
+      ssoAttemptInvalid: 'This sign-in attempt is no longer valid. Please sign in again.',
+      ssoReturning: 'Returning to the login page…',
+      profileFailed: 'Could not load your user profile'
     }
   },
 
@@ -300,7 +317,7 @@ export default {
         usernamePlaceholder: 'ops2',
         usernameHint: 'Lowercase alphanumeric / dash / underscore. Immutable after creation.',
         displayNamePlaceholder: 'Jane Ops',
-        emailPlaceholder: 'ops2@example.com',
+        emailPlaceholder: "ops2{'@'}example.com",
         creating: 'Creating...',
         doneIntro: 'Created "{username}".',
         emailSent: 'A credentials email was sent to {email} (login URL, username, temporary password; they must change it on first login).',
@@ -423,7 +440,7 @@ export default {
         placeholder: {
           tenantCode: 'acme',
           displayName: 'Acme Corp.',
-          contactEmail: 'admin@acme.example',
+          contactEmail: "admin{'@'}acme.example",
           adminUsername: 'admin'
         },
         hint: {
@@ -434,7 +451,7 @@ export default {
         error: {
           invalidCode: 'Tenant code must be a lowercase RFC1035 label (a-z, 0-9, hyphen)',
           missingDisplayName: 'Display name is required',
-          invalidAdminUsername: 'Admin username must start with a lowercase letter and contain only lowercase letters, digits, hyphens and underscores'
+          invalidAdminUsername: 'Admin username must be 3-64 characters, start with a lowercase letter or digit, and use only lowercase letters, digits, hyphens, underscores'
         },
         saving: 'Saving...'
       },
@@ -515,6 +532,7 @@ export default {
         },
         message: {
           started: 'Support session started ({tenantCode})',
+          alreadyActive: 'A support session is already active. End it before starting another one',
           startFailed: 'Failed to start support session',
           terminated: 'Support session ended'
         }
@@ -527,7 +545,7 @@ export default {
           title: 'Resend admin invite',
           body: 'Resend the onboarding invite for {displayName} ({tenantCode})\'s administrator.',
           emailLabel: 'Send to',
-          emailPlaceholder: 'admin@example.com',
+          emailPlaceholder: "admin{'@'}example.com",
           emailHint: 'Prefilled with the current contact email. Edit it to correct a wrong address (updates the user, Keycloak and the tenant contact); leave it unchanged to just resend.',
           tokenNote: 'A fresh invite link is generated; any previous link stops working.',
           activatedNote: 'Only works while the admin has not activated yet.',
@@ -789,6 +807,7 @@ export default {
       },
       message: {
         noRoles: 'No roles',
+        usernameTooShort: 'Login ID must be at least 3 characters',
         saving: 'Saving...',
         updateFailed: 'Update failed',
         createFailed: 'Create failed',
@@ -918,8 +937,6 @@ export default {
     },
     message: {
       noDepts: 'No departments',
-      loadUsersFailed: 'Failed to load users',
-      userDeleted: '(deleted)',
       deleteFailed: 'Delete failed'
     },
     tooltip: {
@@ -1048,7 +1065,22 @@ export default {
     icon: {
       selectPlaceholder: 'Pick an icon',
       searchPlaceholder: 'Search icons...',
-      noResults: 'No matching icons'
+      noResults: 'No matching icons',
+      category: {
+        general: 'General',
+        security: 'Users & security',
+        file: 'Files & folders',
+        notification: 'Notifications',
+        action: 'Actions',
+        direction: 'Arrows',
+        status: 'Status',
+        date: 'Date & time',
+        business: 'Business',
+        device: 'Devices & tech',
+        media: 'Media',
+        living: 'Hotel & living',
+        shape: 'Shapes'
+      }
     }
   },
 

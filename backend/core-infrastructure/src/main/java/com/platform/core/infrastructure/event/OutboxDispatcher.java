@@ -22,6 +22,9 @@ import java.util.List;
  * oldest pending rows ({@code dispatch_state = 0}, ordered by ULID id) and
  * hands each to the {@link EventDispatchSink}, marking it dispatched (1) on
  * success or, after {@code app.outbox.max-attempts} failures, failed (2).
+ * {@code dispatched_at} is stamped only when a real sink accepted the event;
+ * with the {@link LoggingEventDispatchSink} fallback it stays NULL, which is
+ * what keeps {@link OutboxRetentionJob} from deleting undelivered events.
  *
  * <p><b>Cross-tenant scan.</b> A poll is platform-ops, not a user request, so
  * it sets {@link RequestContext} to the {@code "system"} tenant for its
@@ -141,7 +144,9 @@ public class OutboxDispatcher {
         patch.setId(e.getId());
         patch.setDispatchState(1);
         patch.setDispatchAttempts(attempts(e) + 1);
-        patch.setDispatchedAt(OffsetDateTime.now());
+        if (!(sink instanceof LoggingEventDispatchSink)) {
+            patch.setDispatchedAt(OffsetDateTime.now());
+        }
         mapper.updateById(patch);
     }
 

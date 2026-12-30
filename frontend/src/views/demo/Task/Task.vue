@@ -11,14 +11,15 @@ import DatePicker from '@/components/ui/DatePicker.vue'
 import { DataTable } from '@/components/shared/DataTable'
 import UserPicker from '@/components/shared/UserPicker.vue'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useConfirm } from '@/composables/useConfirm'
 import { useDict } from '@/composables/useDict'
+import { useUserNames } from '@/composables/useUserNames'
 import { Plus, Search, RotateCcw, Pencil, Trash2 } from 'lucide-vue-next'
 import {
   getDemoTaskListApi, getDemoTaskApi, addDemoTaskApi, updateDemoTaskApi, deleteDemoTaskApi
 } from '@/services/demoTask'
 import { getDeptTreeApi } from '@/services/dept'
-import { getUserListApi } from '@/services/user'
 
 const { t } = useI18n()
 const { confirm } = useConfirm()
@@ -36,8 +37,7 @@ const search = reactive({ keyword: '', status: '' })
 const deptMap = ref(new Map())
 const deptOptions = ref([])
 
-// user list → flat lookup for creator column rendering
-const userMap = ref(new Map())
+const { userLabel } = useUserNames(() => list.value.flatMap((row) => [row.assigneeUserId, row.createUser]))
 
 // 状态/优先级下拉与标签全部走字典（来源：后端内置枚举 task_status / task_priority）
 const taskStatus = useDict('task_status')
@@ -67,13 +67,16 @@ const columns = computed(() => [
   { key: 'actions',        title: t('task.column.actions'),  align: 'center' }
 ])
 
+const startRequest = useLatestRequest()
 async function fetchData() {
+  const isLatest = startRequest()
   loading.value = true
   try {
     const params = { page: page.value, size: pageSize.value }
     if (search.keyword) params.keyword = search.keyword
     if (search.status !== '') params.status = search.status
     const res = await getDemoTaskListApi(params)
+    if (!isLatest()) return
     if (res.data.code === 0) {
       list.value = res.data.data?.records || []
       total.value = res.data.data?.total || 0
@@ -81,9 +84,9 @@ async function fetchData() {
       toast.error(res.data.msg || t('task.message.loadFailed'))
     }
   } catch (e) {
-    toast.error(e.message)
+    if (isLatest()) toast.error(e.message)
   } finally {
-    loading.value = false
+    if (isLatest()) loading.value = false
   }
 }
 
@@ -103,24 +106,6 @@ async function loadDepts() {
       deptOptions.value = flat.map(d => ({ value: d.id, label: '·'.repeat(d.level - 1) + d.name }))
     }
   } catch (e) { /* non-fatal — column falls back to raw id */ }
-}
-
-async function loadUsers() {
-  try {
-    const res = await getUserListApi({ page: 1, size: 500 })
-    if (res.data.code === 0) {
-      const m = new Map()
-      for (const u of (res.data.data?.records || [])) m.set(u.id, u)
-      userMap.value = m
-    }
-  } catch (e) { /* non-fatal */ }
-}
-
-function userLabel(id) {
-  if (!id) return '-'
-  const u = userMap.value.get(id)
-  if (!u) return id
-  return u.displayName ? `${u.displayName} (${u.username})` : u.username
 }
 
 function deptLabel(id) {
@@ -209,7 +194,6 @@ async function openById(id) {
 onMounted(() => {
   fetchData()
   loadDepts()
-  loadUsers()
 })
 
 // store(pendingNav)から対象 id を取り出してドロワーを開く。take は consume(一度きり)。

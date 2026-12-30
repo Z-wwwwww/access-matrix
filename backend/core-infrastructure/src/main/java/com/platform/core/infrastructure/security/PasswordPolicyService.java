@@ -5,8 +5,13 @@ import com.platform.core.common.error.ErrorCode;
 import com.platform.core.infrastructure.config.properties.AppSecurityProperties;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
+
 @Component
 public class PasswordPolicyService {
+
+    /** BCrypt refuses to encode more than this — BYTES, so about 24 Chinese characters. */
+    private static final int BCRYPT_MAX_BYTES = 72;
 
     private final AppSecurityProperties.PasswordPolicy cfg;
     private final HibpClient hibp;
@@ -24,6 +29,9 @@ public class PasswordPolicyService {
         if (len < cfg.minLength()) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED,
                     "Password must be at least " + cfg.minLength() + " characters");
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_BYTES) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "error.password.tooLong");
         }
         if (len > cfg.maxLength()) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED,

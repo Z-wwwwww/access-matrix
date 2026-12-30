@@ -60,6 +60,7 @@ public class DomainEventEntity {
     @TableField("dispatch_attempts")
     private Integer dispatchAttempts;
 
+    /** When a real sink accepted the event; NULL = nobody has received it. The retention job deletes by this. */
     @TableField("dispatched_at")
     private OffsetDateTime dispatchedAt;
 }

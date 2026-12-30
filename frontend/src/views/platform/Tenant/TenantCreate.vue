@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import Drawer from '@/components/ui/Drawer.vue'
 import Input from '@/components/ui/Input.vue'
 import { toast } from '@/composables/useToast'
-import { isValidEmail } from '@/lib/validators'
+import { isValidEmail, isValidUsername } from '@/lib/validators'
 import { createTenantApi } from '@/services/tenant'
 
 const { t } = useI18n()
@@ -23,9 +23,6 @@ const errorMsg = ref('')
 
 // RFC1035 label — must match the backend's CreateRequest @Pattern.
 const TENANT_CODE_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
-// Mirror backend's adminUsername @Pattern: lowercase alphanumeric + dash/underscore,
-// 1..64 chars, must start alphanumeric.
-const USERNAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
 watch(() => props.open, (v) => {
   if (!v) return
@@ -33,16 +30,17 @@ watch(() => props.open, (v) => {
   errorMsg.value = ''
 })
 
-// Show the derived default while the operator hasn't typed an override.
-// Pure UI hint — the actual derivation runs server-side so the displayed
-// value can drift if it does too much sanitisation; keep it simple.
+// Show the derived default while the operator hasn't typed an override. The real
+// derivation runs server-side: keep this identical to deriveUsernameFromEmail in
+// TenantAdminService.
 const derivedUsername = computed(() => {
   const email = form.value.contactEmail?.trim() || ''
   const at = email.indexOf('@')
   if (at < 0) return ''
   const local = email.slice(0, at).toLowerCase().replace(/[^a-z0-9_-]/g, '')
-  // strip leading separators to match backend rule
-  return local.replace(/^[-_]+/, '') || 'admin'
+    .replace(/^[-_]+/, '')
+  if (!local) return 'admin'
+  return local.length < 3 ? `${local}-admin` : local.slice(0, 64)
 })
 
 async function save() {
@@ -57,7 +55,7 @@ async function save() {
     return
   }
   const overrideUsername = form.value.adminUsername?.trim() || ''
-  if (overrideUsername && !USERNAME_RE.test(overrideUsername)) {
+  if (!isValidUsername(overrideUsername)) {
     errorMsg.value = t('platform.tenant.edit.error.invalidAdminUsername')
     return
   }

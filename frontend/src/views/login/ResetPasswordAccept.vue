@@ -3,6 +3,8 @@ import { ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Lock, CheckCircle2, XCircle } from 'lucide-vue-next'
+import { useAuthStore } from '@/stores/auth'
+import { setTenantOverride } from '@/utils/tenant'
 import { probeResetApi, acceptResetApi } from '@/services/passwordReset'
 
 /**
@@ -70,6 +72,10 @@ async function submit() {
   try {
     const res = await acceptResetApi(token, password.value)
     if (res.data.code === 0) {
+      // Mail links share one base URL, so the host does not tell /login the tenant. A session
+      // left in this browser must go first: /login would skip to it, under the wrong tenant.
+      useAuthStore().clearAuth()
+      setTenantOverride(tenantId.value)
       state.value = 'done'
     } else {
       state.value = 'form'

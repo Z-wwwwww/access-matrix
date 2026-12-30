@@ -282,6 +282,16 @@ class TenantAdminServiceTest {
     }
 
     @Test
+    void create_explicitAdminUsernameTooShortForKeycloak_refusedBeforeTheRealmExists() {
+        assertThatThrownBy(() -> service.create(new TenantDto.CreateRequest(
+                "acme", "Acme", "ops@example.com", "li")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("adminUsername");
+
+        verify(realmService, never()).createRealmFromTemplate(any(), any());
+    }
+
+    @Test
     void create_nullContactEmail_stillProvisionsUserButSkipsMail() {
         // Operator might be onboarding a tenant whose admin email isn't
         // known yet. Don't block creation — the registry + user + invite
@@ -508,6 +518,13 @@ class TenantAdminServiceTest {
     void deriveUsername_leadingSeparator_stripped() {
         // Username must start with alphanumeric; strip leading dash/underscore.
         assertThat(TenantAdminService.deriveUsernameFromEmail("_internal@acme.com")).isEqualTo("internal");
+    }
+
+    @Test
+    void deriveUsername_tooShortForKeycloak_getsAdminSuffix() {
+        assertThat(TenantAdminService.deriveUsernameFromEmail("li@example.com")).isEqualTo("li-admin");
+        assertThat(TenantAdminService.deriveUsernameFromEmail("_Z.@example.com")).isEqualTo("z-admin");
+        assertThat(TenantAdminService.deriveUsernameFromEmail("bob@example.com")).isEqualTo("bob");
     }
 
     // ─── hardDelete ──────────────────────────────────────────────────

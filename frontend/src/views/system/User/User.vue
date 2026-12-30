@@ -9,6 +9,7 @@ import Select from '@/components/ui/Select.vue'
 import DeptPicker from '@/components/shared/DeptPicker.vue'
 import { DataTable } from '@/components/shared/DataTable'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useConfirm } from '@/composables/useConfirm'
 import { Plus, Search, RotateCcw, Pencil, Trash2, Pause, Play, KeyRound, LogOut, Copy } from 'lucide-vue-next'
 
@@ -117,16 +118,19 @@ const columns = computed(() => [
   { key: 'actions', title: t('user.column.actions'), minWidth: '220px', align: 'center', sticky: 'right' }
 ])
 
+const startRequest = useLatestRequest()
 async function fetchData() {
+  const isLatest = startRequest()
   loading.value = true
   try {
     const res = await getUserListApi({ page: page.value, size: pageSize.value, ...search })
+    if (!isLatest()) return
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
     }
   } finally {
-    loading.value = false
+    if (isLatest()) loading.value = false
   }
 }
 

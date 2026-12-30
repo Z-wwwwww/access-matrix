@@ -84,7 +84,7 @@ Rules:
 
 ### Others
 
-- `src/composables/` — logic reusable across pages (useConfirm / useTheme / useToast / usePopupFollowTrigger, etc.)
+- `src/composables/` — logic reusable across pages (useConfirm / useTheme / useToast / usePopupFollowTrigger, etc.). Every list `fetchData` and drawer load goes through `useLatestRequest`, so a slow older answer cannot overwrite a newer one (see `Task.vue`). Table columns that only have a user id get the name from `useUserNames`
 - `src/lib/` — pure-function utilities (cn / cva / date / download / validators)
 - `src/stores/` — Pinia stores
 - `src/lang/` — vue-i18n translations
@@ -166,6 +166,7 @@ Status / type / state / scope enums are served by the backend dict API and consu
   - `src/lang/{module}/{locale}.js` — module translations
 - Key naming: dot-separated, lowercase module name + camelCase fields, e.g. `user.company`, `reservation.checkInDate`, `common.button.search`
 - New code: use `t()` + translation keys; do not hardcode business copy
+- Write a literal `@` in a message as `{'@'}` (`"admin{'@'}example.com"`): a bare `@` starts a linked message, which only logs in dev but throws in a production build and stops the component from rendering. `i18nMessageCompile.test.js` compiles every message
 - **Backend error messages are localized centrally**: `services/request.js` runs every error `msg` through `t()` (the backend sends a stable i18n key like `error.dict.itemInUse` for user-facing business errors — see backend/AGENTS.md; legacy prose passes through unchanged). So define backend error copy under the `error.*` namespace in `src/lang/*.js`; pages don't need to special-case it.
 - **Historical exception**: the admin pages under `views/system/*` (User / UserEdit / Role / RoleEdit / Dept / OpLog) were ported from an old template and hand-tweaked, and still contain hardcoded Japanese. **Do not actively rewrite them for i18n's sake** — migrate them only when you happen to be modifying those specific pages.
 

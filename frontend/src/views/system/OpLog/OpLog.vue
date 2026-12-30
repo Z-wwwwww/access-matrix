@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Card from '@/components/ui/Card.vue'
 import Input from '@/components/ui/Input.vue'
@@ -9,6 +9,7 @@ import Drawer from '@/components/ui/Drawer.vue'
 import { DataTable } from '@/components/shared/DataTable'
 import UserPicker from '@/components/shared/UserPicker.vue'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { toJSTDateTimeFullDisp } from '@/lib/date'
 import { Search, RotateCcw, Eye } from 'lucide-vue-next'
 import { getOpLogListApi, getOpLogApi } from '@/services/oplog'
@@ -51,7 +52,9 @@ const columns = computed(() => [
   { key: 'actions', title: t('oplog.column.actions'), minWidth: '70px', align: 'center', sticky: 'right' }
 ])
 
+const startRequest = useLatestRequest()
 async function fetchData() {
+  const isLatest = startRequest()
   loading.value = true
   try {
     const params = { page: page.value, size: pageSize.value }
@@ -59,11 +62,12 @@ async function fetchData() {
       if (v !== '' && v !== null && v !== undefined) params[k] = v
     })
     const res = await getOpLogListApi(params)
+    if (!isLatest()) return
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
     }
-  } finally { loading.value = false }
+  } finally { if (isLatest()) loading.value = false }
 }
 
 function resetSearch() {
@@ -72,17 +76,22 @@ function resetSearch() {
   fetchData()
 }
 
+const startDetail = useLatestRequest()
 async function openDetail(row) {
+  const isLatest = startDetail()
   try {
     const res = await getOpLogApi(row.id)
+    if (!isLatest()) return
     if (res.data.code === 0) {
       detail.value = res.data.data
       showDetail.value = true
     } else {
       toast.error(res.data.msg || t('oplog.message.fetchFailed'))
     }
-  } catch (e) { toast.error(e.message) }
+  } catch (e) { if (isLatest()) toast.error(e.message) }
 }
+// An answer still on its way would open the drawer again.
+watch(showDetail, (open) => { if (!open) startDetail() })
 
 function formatTime(iso) {
   return toJSTDateTimeFullDisp(iso) || '-'

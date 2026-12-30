@@ -103,8 +103,8 @@ public class TenantAdminService {
      */
     private static final Set<String> RESERVED_CODES = Set.of("system");
 
-    /** Lowercase alphanumeric + dash/underscore, 1..64 chars. Username constraint. */
-    private static final Pattern USERNAME_OK = Pattern.compile("^[a-z0-9][a-z0-9_-]{0,63}$");
+    /** Lowercase alphanumeric + dash/underscore, 3..64 chars (Keycloak refuses shorter usernames). */
+    private static final Pattern USERNAME_OK = Pattern.compile("^[a-z0-9][a-z0-9_-]{2,63}$");
 
     /** Used by NumberingService.next when allocating the new admin's user_no. */
     private static final String USER_NO_KBN = "USER";
@@ -620,7 +620,9 @@ public class TenantAdminService {
      * provided one, validate and use it. Otherwise derive from
      * {@code contactEmail}'s local-part: lowercase, keep alphanumeric +
      * dash/underscore, drop everything else (so {@code info+team@acme.com}
-     * → {@code infoteam}); fall back to {@code "admin"} on empty result.
+     * → {@code infoteam}); fall back to {@code "admin"} on empty result, and
+     * append {@code -admin} to a name too short for Keycloak ({@code li} →
+     * {@code li-admin}). {@code TenantCreate.vue} previews the same rule.
      */
     static String deriveUsernameFromEmail(String email) {
         if (email == null) return "admin";
@@ -646,6 +648,7 @@ public class TenantAdminService {
         }
         if (start == derived.length()) return "admin";
         derived = derived.substring(start);
+        if (derived.length() < 3) return derived + "-admin";
         if (derived.length() > 64) derived = derived.substring(0, 64);
         return derived;
     }
@@ -654,7 +657,7 @@ public class TenantAdminService {
         if (req.adminUsername() != null && !req.adminUsername().isBlank()) {
             if (!USERNAME_OK.matcher(req.adminUsername()).matches()) {
                 throw new BusinessException(ErrorCode.VALIDATION_FAILED,
-                        "adminUsername must match [a-z0-9][a-z0-9_-]{0,63}");
+                        "adminUsername must match [a-z0-9][a-z0-9_-]{2,63}");
             }
             return req.adminUsername();
         }

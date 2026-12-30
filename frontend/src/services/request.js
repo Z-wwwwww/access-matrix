@@ -108,15 +108,15 @@ request.interceptors.response.use(
       authStore.clearAuth()
       const currentPath = router.currentRoute.value.fullPath
       router.push({ path: '/login', query: { from: currentPath } })
-      return Promise.reject(new Error(msg || 'ログインの有効期限が切れました'))
+      return Promise.reject(new Error(msg || i18n.global.t('common.message.sessionExpired')))
     }
     if (code === 401) {
-      return Promise.reject(new Error(msg || 'ログインの有効期限が切れました'))
+      return Promise.reject(new Error(msg || i18n.global.t('common.message.sessionExpired')))
     }
 
     // 700: business error (caller-handled most of the time, but reject so callers can catch)
     if (code === 700) {
-      return Promise.reject(new Error(msg || '業務エラー'))
+      return Promise.reject(new Error(msg || i18n.global.t('common.message.operationFailed')))
     }
 
     return res
@@ -158,7 +158,10 @@ request.interceptors.response.use(
     // as the old 500 branch in fact did.
     if (error.response) {
       const msg = localizeError(error.response.data?.msg)
-      error.message = msg || (status === 500 ? 'サーバーエラー' : 'リクエストに失敗しました')
+      error.message = msg || i18n.global.t(status === 500 ? 'common.message.serverError' : 'common.message.operationFailed')
+    } else if (error.request) {
+      // Sent but never answered (offline, timeout): axios's own text is always English.
+      error.message = i18n.global.t('common.message.networkError')
     }
     return Promise.reject(error)
   }

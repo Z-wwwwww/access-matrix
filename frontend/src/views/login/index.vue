@@ -208,7 +208,7 @@ async function handleSsoLogin() {
   try {
     await beginSsoLogin()   // navigates away; never resolves
   } catch (e) {
-    errorMsg.value = e.message || 'SSO not available'
+    errorMsg.value = e.message || t('login.message.ssoFailed')
   }
 }
 
@@ -352,9 +352,12 @@ onMounted(() => {
       }
       // Healthy — proceed with the normal hot-zone-friendly delay.
       autoRedirectTimer = setTimeout(() => {
+        // No `|| '/'`: Keycloak's password reset returns here without `from`, and what
+        // handleForgotPassword stashed before leaving must survive.
+        stashReturnTo(route.query.from)
         beginSsoLogin().catch((e) => {
           autoRedirecting.value = false
-          errorMsg.value = e.message || 'SSO not available'
+          errorMsg.value = e.message || t('login.message.ssoFailed')
         })
       }, AUTO_REDIRECT_DELAY_MS)
     })

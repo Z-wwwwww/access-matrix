@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code X-Tenant-Id} header, which the SPA derives from the SUBDOMAIN — but the
  * email link is built from the single global {@code app.mail.base-url}, so a
  * first-time recipient (nothing in localStorage, apex/reserved host) resolves to
- * the {@code demo} fallback. Verified against the real DB that a {@code sozonext}
+ * the {@code demo} fallback. Verified against the real DB that an {@code acme}
  * invite is found by the intended SQL and by 0 rows once {@code tenant_id = 'demo'}
  * is appended, and that the claim UPDATE then affects 0 rows — which callers must
  * read as "already used". Net effect: every invite / password-reset link outside

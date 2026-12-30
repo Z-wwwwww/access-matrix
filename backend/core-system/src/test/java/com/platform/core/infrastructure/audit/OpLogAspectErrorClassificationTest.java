@@ -5,6 +5,7 @@ import com.platform.core.common.error.BusinessException;
 import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.result.JsonResult;
 import com.platform.core.infrastructure.security.ClientIpResolver;
+import com.platform.core.infrastructure.security.keycloak.KeycloakUserService.KeycloakOperationException;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -76,6 +77,18 @@ class OpLogAspectErrorClassificationTest {
         assertThat(captured.get(0).errorCode())
                 .as("a taken name must not be counted as an unexpected server error")
                 .isEqualTo(ErrorCode.BUSINESS_ERROR.code());
+        assertThat(captured.get(0).success()).isFalse();
+    }
+
+    @Test
+    void aKeycloakRejectionIsRecordedAsABusinessError() throws Throwable {
+        // GlobalExceptionHandler.handleKeycloak answers it as a business error too.
+        assertThatThrownBy(() -> aspect().around(
+                throwing(new KeycloakOperationException("Keycloak create-user failed: error-invalid-length")),
+                annotation()))
+                .isInstanceOf(KeycloakOperationException.class);
+
+        assertThat(captured.get(0).errorCode()).isEqualTo(ErrorCode.BUSINESS_ERROR.code());
         assertThat(captured.get(0).success()).isFalse();
     }
 

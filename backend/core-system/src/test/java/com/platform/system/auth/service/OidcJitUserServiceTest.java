@@ -4,11 +4,14 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.platform.core.common.security.BuiltInRoles;
 import com.platform.core.infrastructure.cache.CacheInvalidators;
+import com.platform.core.infrastructure.security.ClientIpResolver;
+import com.platform.core.infrastructure.security.ForceLogoutService;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.UserMapper;
 import com.platform.system.rbac.entity.RoleEntity;
 import com.platform.system.rbac.mapper.RoleMapper;
 import com.platform.system.rbac.service.BuiltInRoleLookup;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -16,21 +19,37 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -54,23 +73,38 @@ class OidcJitUserServiceTest {
     @Mock com.platform.core.infrastructure.numbering.NumberingService numberingService;
     @Mock com.platform.system.auth.mapper.PasswordResetTokenMapper resetTokenMapper;
     @Mock PlatformTransactionManager txManager;
+    @Mock LoginAuditService loginAudit;
+    @Mock ForceLogoutService forceLogoutService;
+    @Mock StringRedisTemplate redis;
+    @Mock ValueOperations<String, String> redisValues;
     private OidcJitUserService service;
 
     @BeforeEach
     void wireClaimNames() {
-        // The real lookup, so the bind tests run against the real break-glass rule.
-        service = new OidcJitUserService(userMapper,
-                new BuiltInRoleLookup(roleMapper, CacheInvalidators.local()),
-                numberingService, resetTokenMapper, txManager);
-        // @Value defaults aren't applied without a Spring context — set them
-        // by hand to match application.yml's default mapper config.
-        ReflectionTestUtils.setField(service, "tenantClaim", "tid");
-        ReflectionTestUtils.setField(service, "usernameClaim", "preferred_username");
+        service = newService();
         RoleEntity demoSuperAdmin = new RoleEntity();
         demoSuperAdmin.setId(BuiltInRoles.SUPER_ADMIN_ID);
         org.mockito.Mockito.lenient()
                 .when(roleMapper.selectOne(any()))
                 .thenReturn(demoSuperAdmin);
+    }
+
+    private OidcJitUserService newService() {
+        // The real lookup, so the bind tests run against the real break-glass rule.
+        OidcJitUserService s = new OidcJitUserService(userMapper,
+                new BuiltInRoleLookup(roleMapper, CacheInvalidators.local()),
+                numberingService, resetTokenMapper, txManager,
+                loginAudit, new ClientIpResolver(false), forceLogoutService, redis);
+        // @Value defaults aren't applied without a Spring context — set them
+        // by hand to match application.yml's default mapper config.
+        ReflectionTestUtils.setField(s, "tenantClaim", "tid");
+        ReflectionTestUtils.setField(s, "usernameClaim", "preferred_username");
+        return s;
+    }
+
+    @AfterEach
+    void clearRequest() {
+        RequestContextHolder.resetRequestAttributes();
     }
 
     private Jwt jwt(Map<String, Object> claims) {
@@ -269,9 +303,9 @@ class OidcJitUserServiceTest {
         Jwt token = jwt(Map.of(
                 "sub", "kc-uuid-deleted",
                 "tid", "demo",
-                "preferred_username", "sozo-admin2",
-                "given_name", "sozo-admin2",
-                "family_name", "sozo-admin2"));
+                "preferred_username", "acme-admin2",
+                "given_name", "acme-admin2",
+                "family_name", "acme-admin2"));
         when(userMapper.findByKeycloakIdAndTenant("kc-uuid-deleted", "demo")).thenReturn(null);
         when(userMapper.countDeletedByKeycloakIdAndTenant("kc-uuid-deleted", "demo")).thenReturn(1L);
 
@@ -394,7 +428,7 @@ class OidcJitUserServiceTest {
     // user signs in again (KC still has them enabled), the fresh token's iat clears
     // ForceLogoutFilter, and this resolver used to return the business id with no
     // status check whatsoever — console says disabled, user keeps working. That is
-    // the sozo-admin2 incident, which was fixed only on the Keycloak side.
+    // the acme-admin2 incident, which was fixed only on the Keycloak side.
 
     @Test
     void fastPath_disabledUser_isRefused() {
@@ -650,5 +684,153 @@ class OidcJitUserServiceTest {
         ArgumentCaptor<UserEntity> cap = ArgumentCaptor.forClass(UserEntity.class);
         verify(userMapper).insert(cap.capture());
         assertThat(cap.getValue().getEmail()).isNull();
+    }
+
+    // ── login rows for Keycloak sessions ────────────────────────────────────
+    // The platform overview counts core_auth_login_log rows, and with SSO the
+    // resolver is the only place that sees a login.
+
+    /** alice is bound in {@code tid}; her request comes from 203.0.113.7 with "JUnit" as agent. */
+    private Jwt aliceToken(String tid, Map<String, Object> extraClaims) {
+        lenient().when(userMapper.findByKeycloakIdAndTenant("kc-alice", tid))
+                .thenReturn(row("ULID-ALICE-" + tid, "alice"));
+        MockHttpServletRequest req = new MockHttpServletRequest();
+        req.setRemoteAddr("203.0.113.7");
+        req.addHeader("User-Agent", "JUnit");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));
+
+        Map<String, Object> claims = new HashMap<>(extraClaims);
+        claims.put("sub", "kc-alice");
+        claims.put("tid", tid);
+        claims.put("preferred_username", "alice");
+        return jwt(claims);
+    }
+
+    /** SET NX on a key set shared by every service instance of the test. */
+    private void redisAnswers() {
+        Set<String> keys = new HashSet<>();
+        when(redis.opsForValue()).thenReturn(redisValues);
+        when(redisValues.setIfAbsent(anyString(), anyString(), eq(Duration.ofHours(24))))
+                .thenAnswer(inv -> keys.add(inv.getArgument(0)));
+    }
+
+    private void verifyRecorded(int rows, String tid) {
+        verify(loginAudit, times(rows)).record(tid, "ULID-ALICE-" + tid, "alice", "203.0.113.7", "JUnit", true, null);
+    }
+
+    private void verifyNothingRecorded() {
+        verify(loginAudit, never()).record(any(), any(), any(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
+    void ssoSession_isRecordedOnItsFirstRequestOnly() {
+        redisAnswers();
+        Jwt token = aliceToken("acme", Map.of("sid", "s-1"));
+
+        service.resolveBusinessUserId(token);
+        verifyRecorded(1, "acme");
+
+        service.resolveBusinessUserId(token);
+        verifyRecorded(1, "acme");
+        verify(redisValues, times(1)).setIfAbsent(anyString(), anyString(), any(Duration.class));
+        verify(forceLogoutService, times(1)).kickOutAt(anyString());
+    }
+
+    @Test
+    void ssoSession_alreadyRecordedByAnotherNode_isNotRecordedAgain() {
+        redisAnswers();
+        Jwt token = aliceToken("acme", Map.of("sid", "s-1"));
+
+        service.resolveBusinessUserId(token);
+        newService().resolveBusinessUserId(token);
+
+        verifyRecorded(1, "acme");
+    }
+
+    @Test
+    void ssoSession_isIdentifiedByTenantAndSid() {
+        redisAnswers();
+
+        service.resolveBusinessUserId(aliceToken("acme", Map.of("sid", "s-1")));
+        service.resolveBusinessUserId(aliceToken("acme", Map.of("sid", "s-2")));
+        service.resolveBusinessUserId(aliceToken("globex", Map.of("sid", "s-1")));
+
+        verifyRecorded(2, "acme");
+        verifyRecorded(1, "globex");
+    }
+
+    @Test
+    void tokenWithoutSid_isNotRecorded() {
+        assertThat(service.resolveBusinessUserId(aliceToken("acme", Map.of()))).isEqualTo("ULID-ALICE-acme");
+
+        // Our own HS256 token: resolves to its subject.
+        ReflectionTestUtils.setField(service, "expectedIssuerBase", "https://sso.example.com");
+        assertThat(service.resolveBusinessUserId(aliceToken("acme", Map.of("iss", "core-service"))))
+                .isEqualTo("kc-alice");
+
+        verifyNoInteractions(loginAudit, redis);
+    }
+
+    @Test
+    void supportSession_isNotRecorded() {
+        service.resolveBusinessUserId(aliceToken("acme", Map.of("sid", "s-1", "act", Map.of("sub", "ULID-OPS"))));
+
+        verifyNoInteractions(loginAudit, redis);
+    }
+
+    @Test
+    void refusedUser_isNotRecorded() {
+        Jwt token = aliceToken("acme", Map.of("sid", "s-1"));
+        UserEntity disabled = row("ULID-ALICE-acme", "alice");
+        disabled.setStatus(0);
+        when(userMapper.findByKeycloakIdAndTenant("kc-alice", "acme")).thenReturn(disabled);
+
+        assertThat(service.resolveBusinessUserId(token)).isNull();
+
+        verifyNoInteractions(loginAudit, redis);
+    }
+
+    @Test
+    void revokedToken_isNotRecorded() {
+        long now = Instant.now().getEpochSecond() + 1;
+        lenient().when(forceLogoutService.kickOutAt("ULID-ALICE-acme")).thenReturn(now);
+        lenient().when(forceLogoutService.tenantKickOutAt("globex")).thenReturn(now);
+
+        service.resolveBusinessUserId(aliceToken("acme", Map.of("sid", "s-1")));
+        service.resolveBusinessUserId(aliceToken("globex", Map.of("sid", "s-2")));
+
+        verifyNoInteractions(loginAudit, redis);
+    }
+
+    @Test
+    void loginAfterAKick_isRecorded() {
+        redisAnswers();
+        when(forceLogoutService.kickOutAt("ULID-ALICE-acme")).thenReturn(Instant.now().getEpochSecond() - 60);
+
+        service.resolveBusinessUserId(aliceToken("acme", Map.of("sid", "s-1")));
+
+        verifyRecorded(1, "acme");
+    }
+
+    @Test
+    void redisDown_resolvesWithoutARow_andAsksOncePerSession() {
+        when(redis.opsForValue()).thenThrow(new RedisConnectionFailureException("down"));
+        Jwt token = aliceToken("acme", Map.of("sid", "s-1"));
+
+        assertThat(service.resolveBusinessUserId(token)).isEqualTo("ULID-ALICE-acme");
+        assertThat(service.resolveBusinessUserId(token)).isEqualTo("ULID-ALICE-acme");
+
+        verifyNothingRecorded();
+        verify(redis, times(1)).opsForValue();
+    }
+
+    @Test
+    void auditQueueFull_doesNotBreakTheRequest() {
+        redisAnswers();
+        doThrow(new TaskRejectedException("full")).when(loginAudit)
+                .record(any(), any(), any(), any(), any(), anyBoolean(), any());
+
+        assertThat(service.resolveBusinessUserId(aliceToken("acme", Map.of("sid", "s-1"))))
+                .isEqualTo("ULID-ALICE-acme");
     }
 }

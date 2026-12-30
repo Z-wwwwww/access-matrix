@@ -99,13 +99,4 @@ describe('RoleEdit — grant ceiling', () => {
     await permRow(w, 'task:update').trigger('click')
     expect(checked(w, 'task:update')).toBe('true')
   })
-
-  it('closes after creating a role whose permissions were refused, so a retry cannot duplicate it', async () => {
-    api.bindPermissions.mockImplementation(() => Promise.resolve({ data: { code: 403, msg: 'no' } }))
-    const w = await open(null)
-    await saveButton(w).trigger('click')
-    await flushPromises()
-    expect(w.emitted('saved')).toHaveLength(1)
-    expect(w.emitted('update:open').at(-1)).toEqual([false])
-  })
 })

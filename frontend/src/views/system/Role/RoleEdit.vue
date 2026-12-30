@@ -12,6 +12,7 @@ import { ChevronRight, ChevronDown } from 'lucide-vue-next'
 import DeptScopeTree from '@/components/shared/DeptScopeTree.vue'
 import LucideIcon from '@/components/shared/LucideIcon.vue'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useMenuTitle } from '@/composables/useMenuTitle'
 import { useDict } from '@/composables/useDict'
 import { usePermission } from '@/composables/usePermission'
@@ -34,11 +35,16 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:open', 'saved'])
 
-const isEdit = computed(() => !!props.role)
+/**
+ * The role being saved; `id` is null until a new one has been created. A new object per
+ * opening, so a save still running from an earlier one cannot set the id of this form.
+ */
+const target = ref({ id: null })
+const isEdit = computed(() => !!target.value.id)
 const { hasRole, hasPermission } = usePermission()
-const isBuiltIn = computed(() => isEdit.value && props.role?.isBuiltIn === 1)
+const isBuiltIn = computed(() => props.role?.isBuiltIn === 1)
 // Mirrors the backend's GrantCeiling: nobody but the tenant super admin edits a role they hold.
-const isOwnRole = computed(() => isEdit.value && hasRole(props.role.id) && !hasPermission('tenant:*'))
+const isOwnRole = computed(() => isEdit.value && hasRole(target.value.id) && !hasPermission('tenant:*'))
 const isLocked = computed(() => isBuiltIn.value || isOwnRole.value)
 const tab = ref('basic')
 
@@ -89,6 +95,8 @@ const saving = ref(false)
  * the HIBP check and the data-scope resolver. Reopening the drawer retries.
  */
 const selectionLoadFailed = ref(false)
+/** True until the edited role's selections have been read: saving earlier would bind the empty set too. */
+const selectionLoading = ref(false)
 // 基本情報（name / description / dataScope / status）は tab の外で常に編集可。
 // tab には「割当て系」だけを残す：perms / menus / (dataScope=CUSTOM のとき) depts。
 const tabItems = computed(() => [
@@ -97,8 +105,11 @@ const tabItems = computed(() => [
   ...(form.dataScope === 5 ? [{ value: 'depts', label: t('role.edit.tab.depts') }] : [])
 ])
 
+const startLoad = useLatestRequest()
 watch(() => props.open, async (open) => {
+  const isLatest = startLoad()
   if (!open) return
+  target.value = { id: props.role?.id ?? null }
   tab.value = 'perms'
   Object.assign(form, {
     name: props.role?.name || '',
@@ -112,6 +123,7 @@ watch(() => props.open, async (open) => {
   selectedMenuIds.value = []
   selectedDeptIds.value = []
   selectionLoadFailed.value = false
+  selectionLoading.value = !!props.role
 
   // Load reference data
   // Promise.allSettled: 3 つの呼び出しの一つが 403/失敗してももう 2 つは生かす。
@@ -122,6 +134,7 @@ watch(() => props.open, async (open) => {
     getMenuIndexApi(),
     getDeptTreeApi()
   ])
+  if (!isLatest()) return
   if (pRes.status === 'fulfilled' && pRes.value.data.code === 0) {
     let byModule = pRes.value.data.data || {}
     // 自定义角色（非内置）不能持有租户级超级通配权限——从选择器中剔除 tenant:* / *:*。
@@ -159,6 +172,7 @@ watch(() => props.open, async (open) => {
       getRoleMenusApi(props.role.id),
       getRoleDeptsApi(props.role.id)
     ])
+    if (!isLatest()) return
     const pOk = p.status === 'fulfilled' && p.value.data.code === 0
     const mOk = m.status === 'fulfilled' && m.value.data.code === 0
     const dOk = d.status === 'fulfilled' && d.value.data.code === 0
@@ -169,12 +183,13 @@ watch(() => props.open, async (open) => {
     if (mOk) selectedMenuIds.value = m.value.data.data || []
     if (dOk) selectedDeptIds.value = d.value.data.data || []
     // A dimension that failed to load must not be saved back as "empty" —
-    // see selectionLoadFailed. The depts GET only matters when CUSTOM scope
-    // will actually be bound.
-    if (!pOk || !mOk || (form.dataScope === 5 && !dOk)) {
+    // see selectionLoadFailed. That includes the depts of a role without CUSTOM
+    // scope: the scope can be switched to CUSTOM in this form.
+    if (!pOk || !mOk || !dOk) {
       selectionLoadFailed.value = true
       toast.error(t('role.edit.message.loadSelectionsFailed'))
     }
+    selectionLoading.value = false
   }
 })
 
@@ -355,18 +370,24 @@ async function save() {
     toast.error(t('role.edit.message.loadSelectionsFailed'))
     return
   }
+  if (selectionLoading.value) return
+  // Read before the first await: the drawer can be reopened for another role meanwhile.
+  const role = target.value
+  const body = { ...form }
+  const permIds = selectedPermIds.value
+  const menuIds = selectedMenuIds.value
+  const deptIds = selectedDeptIds.value
   saving.value = true
   try {
-    let roleId
-    if (isEdit.value) {
-      const body = { name: form.name, description: form.description, dataScope: form.dataScope, sortOrder: form.sortOrder, status: form.status }
-      const r = await updateRoleApi(props.role.id, body)
+    if (role.id) {
+      const r = await updateRoleApi(role.id, body)
       if (r.data.code !== 0) { toast.error(r.data.msg || t('role.edit.message.updateFailed')); return }
-      roleId = props.role.id
     } else {
-      const r = await addRoleApi(form)
+      const r = await addRoleApi(body)
       if (r.data.code !== 0) { toast.error(r.data.msg || t('role.edit.message.createFailed')); return }
-      roleId = r.data.data
+      // If a bind below fails, the drawer stays open and saving again updates this role.
+      role.id = r.data.data
+      emit('saved')
     }
     // The three bind calls' response codes MUST be checked. request.js only
     // rejects on code 401 and 700 — every other business code RESOLVES, so a
@@ -375,23 +396,22 @@ async function save() {
     // through and the user was told "saved" while nothing was bound. The
     // create/update calls above already check `code !== 0`; these didn't.
     const bindResults = await Promise.all([
-      bindRolePermissionsApi(roleId, selectedPermIds.value),
-      bindRoleMenusApi(roleId, selectedMenuIds.value),
-      form.dataScope === 5
-        ? bindRoleDeptsApi(roleId, selectedDeptIds.value)
+      bindRolePermissionsApi(role.id, permIds),
+      bindRoleMenusApi(role.id, menuIds),
+      body.dataScope === 5
+        ? bindRoleDeptsApi(role.id, deptIds)
         : Promise.resolve(null)
     ])
     const failed = bindResults.find((r) => r && r.data?.code !== 0)
     if (failed) {
       // msg is already localized by request.js's localizeError.
       toast.error(failed.data?.msg || t('common.message.saveFailed'))
-      // The new role exists by now; saving this form again would create a second one.
-      if (!isEdit.value) { emit('saved'); emit('update:open', false) }
       return
     }
     toast.success(t('common.message.saveSuccessful'))
     emit('saved')
-    emit('update:open', false)
+    // Not when the drawer shows another role by now.
+    if (target.value === role) emit('update:open', false)
   } catch (e) { toast.error(e.message) }
   finally { saving.value = false }
 }
@@ -582,7 +602,7 @@ async function save() {
 {{ t('common.button.cancel') }}
 </button>
         <button class="h-9 px-3 rounded bg-primary text-primary-foreground text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                :disabled="saving || isLocked"
+                :disabled="saving || isLocked || selectionLoading || selectionLoadFailed"
                 :title="isBuiltIn ? t('role.edit.tooltip.locked') : isOwnRole ? t('role.edit.ownRoleHint') : ''"
                 @click="save">
           {{ saving ? t('role.edit.message.saving') : t('common.button.save') }}

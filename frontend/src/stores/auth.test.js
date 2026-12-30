@@ -41,6 +41,7 @@ vi.mock('@/utils/tenant', () => ({ clearTenantCache: vi.fn() }))
 const { oidcConfig, refreshTokens } = await import('@/utils/oidc')
 const { refreshApi } = await import('@/services/auth')
 const { useAuthStore } = await import('./auth')
+const { default: i18n } = await import('@/lang')
 
 /** Unsigned JWT with the given payload — decodeJwt only reads the middle part. */
 function makeJwt(payload) {
@@ -137,7 +138,7 @@ describe('refresh() — OIDC mode (KC refresh_token)', () => {
     localStorageStub.setItem('support_orig_access_token', makeJwt({ exp: expIn(9999) }))
     const store = useAuthStore()
 
-    await expect(store.refresh()).rejects.toThrow('support session expired')
+    await expect(store.refresh()).rejects.toThrow(i18n.global.t('common.message.sessionExpired'))
     expect(refreshTokens).not.toHaveBeenCalled()
   })
 })
@@ -214,6 +215,15 @@ describe('support session teardown', () => {
     expect(store.isSupportSession).toBe(true)
     expect(localStorageStub.getItem('support_orig_tenant_id')).toBe('system')
     expect(localStorageStub.getItem('tenant_id')).toBe('acme')
+  })
+
+  it('a second session is refused in the UI language', () => {
+    const store = enterAcmeSupportSession()
+    i18n.global.locale.value = 'zh_CN'
+
+    expect(() => store.enterSupportSession('t', { tenantCode: 'beta' })).toThrow('请先退出')
+
+    i18n.global.locale.value = 'ja_JP'
   })
 
   it('terminating restores the ops token and tenant', () => {

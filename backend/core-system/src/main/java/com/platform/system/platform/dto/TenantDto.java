@@ -58,8 +58,9 @@ public final class TenantDto {
      * <p>{@code adminUsername} is the username of the auto-provisioned
      * SUPER_ADMIN user. When blank, the server derives it from
      * {@code contactEmail}'s local-part (lowercased and sanitised to
-     * {@code [a-z0-9_-]}); if that derivation yields an empty or
-     * already-taken username, the server falls back to {@code "admin"}.
+     * {@code [a-z0-9_-]}, plus {@code -admin} when shorter than 3
+     * characters); if that derivation yields an empty username, the server
+     * falls back to {@code "admin"}.
      * Operators wanting a specific username can override here. Whatever
      * username lands, the user is created with {@code password_hash=NULL}
      * and receives an invite mail at {@code contactEmail}.
@@ -75,8 +76,8 @@ public final class TenantDto {
             @Email @Size(max = 255) String contactEmail,
 
             @Size(max = 64)
-            @Pattern(regexp = "^[a-z0-9][a-z0-9_-]{0,63}$|^$",
-                    message = "adminUsername must be lowercase alphanumeric / dash / underscore")
+            @Pattern(regexp = "^[a-z0-9][a-z0-9_-]{2,63}$|^$",
+                    message = "adminUsername must be 3-64 characters, lowercase alphanumeric / dash / underscore")
             String adminUsername
     ) {}
 

@@ -10,13 +10,14 @@ import { DataTable } from '@/components/shared/DataTable'
 import UserPicker from '@/components/shared/UserPicker.vue'
 import TreePicker from '@/components/shared/TreePicker.vue'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useConfirm } from '@/composables/useConfirm'
 import { useDict } from '@/composables/useDict'
+import { useUserNames } from '@/composables/useUserNames'
 import { Plus, Pencil, Trash2, ChevronRight, ChevronDown, Info } from 'lucide-vue-next'
 import {
   getDeptAdminTreeApi, addDeptApi, updateDeptApi, deleteDeptApi
 } from '@/services/dept'
-import { getUserListApi } from '@/services/user'
 
 const { t } = useI18n()
 const commonStatus = useDict('common_status')
@@ -82,36 +83,6 @@ function toOptions(nodes) {
   }))
 }
 
-// User pool — kept solely for the table column's id→label resolution.
-// The drawer dropdown is now <UserPicker/>, which fetches its own options;
-// the extra ~5KB round trip is fine and keeps the picker self-contained.
-const userList = ref([])
-const userMap = computed(() => {
-  const m = new Map()
-  for (const u of userList.value) m.set(u.id, u)
-  return m
-})
-
-async function loadUserPool() {
-  try {
-    const res = await getUserListApi({ page: 1, size: 500 })
-    if (res.data.code === 0) {
-      userList.value = res.data.data.records || []
-    }
-  } catch (e) {
-    // Non-fatal: the dropdown stays empty and the user can still type-search
-    // in other fields. We surface the failure but don't block the page.
-    toast.error(t('dept.message.loadUsersFailed'))
-  }
-}
-
-function leaderLabel(id) {
-  if (!id) return '-'
-  const u = userMap.value.get(id)
-  if (!u) return `${id} ${t('dept.message.userDeleted')}`
-  return u.displayName ? `${u.displayName} (${u.username})` : u.username
-}
-
 // flat representation for table render (respects expanded state)
 const flatTree = computed(() => {
   const out = []
@@ -124,6 +95,7 @@ const flatTree = computed(() => {
   walk(tree.value)
   return out
 })
+const { userLabel } = useUserNames(() => flatTree.value.map((row) => row.leaderUserId))
 
 // DataTable column schema. Tree chevron + indent live in the `#cell-name`
 // slot; DataTable's built-in `expandable` is row-detail expansion (a slot
@@ -139,16 +111,19 @@ const columns = computed(() => [
   { key: 'actions',      title: t('dept.column.actions'), align: 'center' }
 ])
 
+const startRequest = useLatestRequest()
 async function fetchData() {
+  const isLatest = startRequest()
   loading.value = true
   try {
     const res = await getDeptAdminTreeApi()
+    if (!isLatest()) return
     if (res.data.code === 0) {
       tree.value = res.data.data || []
       // Default expand all level-1 nodes (the roots)
       tree.value.forEach(n => expanded.value.add(n.id))
     }
-  } finally { loading.value = false }
+  } finally { if (isLatest()) loading.value = false }
 }
 
 function toggle(id) {
@@ -269,10 +244,7 @@ async function handleDelete(row) {
   } catch (e) { toast.error(e.message) }
 }
 
-onMounted(() => {
-  fetchData()
-  loadUserPool()
-})
+onMounted(fetchData)
 </script>
 
 <template>
@@ -308,7 +280,7 @@ onMounted(() => {
           <span class="font-mono text-xs">{{ row.code }}</span>
         </template>
         <template #cell-leaderUserId="{ row }">
-          <span class="text-xs">{{ leaderLabel(row.leaderUserId) }}</span>
+          <span class="text-xs">{{ userLabel(row.leaderUserId) }}</span>
         </template>
         <template #cell-status="{ row }">
           <Badge :variant="commonStatus.cssClass(row.status) || 'outline'">

@@ -4,7 +4,9 @@ import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.error.BusinessException;
 import com.platform.core.infrastructure.audit.OpLogSink;
 import com.platform.core.infrastructure.config.properties.AppMailProperties;
+import com.platform.core.infrastructure.config.properties.AppSecurityProperties;
 import com.platform.core.infrastructure.security.ClientIpResolver;
+import com.platform.core.infrastructure.security.HibpClient;
 import com.platform.core.infrastructure.security.PasswordPolicyService;
 import com.platform.core.infrastructure.security.keycloak.KeycloakUserService;
 import com.platform.system.auth.entity.PasswordResetTokenEntity;
@@ -51,7 +53,7 @@ import static org.mockito.Mockito.when;
  * lookup was covered. The next two statements were not:
  *
  * <ul>
- *   <li>{@code findByIdAndTenant(<user>, "sozonext")} plus an injected
+ *   <li>{@code findByIdAndTenant(<user>, "acme")} plus an injected
  *       {@code tenant_id = 'demo'} contradicts → null → NOT_FOUND thrown AFTER the
  *       single-use token was already burned. The link is dead; only an operator can
  *       mint another.</li>
@@ -70,7 +72,7 @@ import static org.mockito.Mockito.when;
 class PasswordResetTenantScopeTest {
 
     /** Tenant the reset token (and therefore the user) actually belongs to. */
-    private static final String TOKEN_TENANT = "sozonext";
+    private static final String TOKEN_TENANT = "acme";
     /** What X-Tenant-Id resolves to for a cold browser on the apex host. */
     private static final String HEADER_TENANT = "demo";
 
@@ -153,6 +155,18 @@ class PasswordResetTenantScopeTest {
 
         assertThat(RequestContext.tenantId()).isEqualTo(HEADER_TENANT);
         assertThat(RequestContext.current().getTraceId()).isEqualTo("trace-1");
+    }
+
+    @Test
+    void aPasswordTooLongForBCryptIsRefusedBeforeTheTokenIsSpent() {
+        passwordPolicy = new PasswordPolicyService(
+                new AppSecurityProperties(null, null, null, null, null, null), mock(HibpClient.class));
+
+        assertThatThrownBy(() -> controller().accept("TOKEN",
+                new PasswordResetController.ResetPasswordRequest("Aa1!" + "密".repeat(23)), http))
+                .hasMessage("error.password.tooLong");
+
+        verify(tokens, never()).consume(anyString());
     }
 
     @Test

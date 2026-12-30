@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -134,6 +135,24 @@ class OutboxDispatcherClusterTest {
         assertThat(lock.held).isFalse();
     }
 
+    @Test
+    @DisplayName("a real sink's delivery is stamped with dispatched_at")
+    void realSink_stampsDispatchedAt() {
+        dispatcher(e -> { }, new FakeLock()).dispatchPending();
+
+        assertThat(table.get("evt-1").getDispatchState()).isEqualTo(1);
+        assertThat(table.get("evt-1").getDispatchedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("without a sink the event leaves the backlog but dispatched_at stays NULL, so retention keeps it")
+    void loggingFallback_leavesDispatchedAtNull() {
+        dispatcher(null, new FakeLock()).dispatchPending();
+
+        assertThat(table.get("evt-1").getDispatchState()).isEqualTo(1);
+        assertThat(table.get("evt-1").getDispatchedAt()).isNull();
+    }
+
     // ── plumbing ──────────────────────────────────────────────────────
 
     private OutboxDispatcher dispatcher(EventDispatchSink sink, JobLockService lock) {
@@ -183,10 +202,14 @@ class OutboxDispatcherClusterTest {
         return m;
     }
 
+    /** {@code sink == null} = no sink bean registered, so the dispatcher's own fallback is used. */
     private static ObjectProvider<EventDispatchSink> provider(EventDispatchSink sink) {
         @SuppressWarnings("unchecked")
         ObjectProvider<EventDispatchSink> p = mock(ObjectProvider.class);
-        when(p.getIfAvailable(any())).thenReturn(sink);
+        when(p.getIfAvailable(any())).thenAnswer(inv -> {
+            Supplier<EventDispatchSink> fallback = inv.getArgument(0);
+            return sink == null ? fallback.get() : sink;
+        });
         return p;
     }
 

@@ -17,13 +17,15 @@ import org.springframework.stereotype.Component;
  * {@link OutboxDispatcher} deliberately stays a plain {@code @Scheduled} task —
  * its cadence is finer than the cron-based job model.)
  *
- * <p>Deletes events that have been <b>successfully dispatched</b>
- * ({@code dispatch_state = 1}) and are older than the retention window. Pending
- * ({@code 0}) and failed ({@code 2}) rows are <b>never</b> touched — undelivered
- * events must survive for retry / redrive and ops triage regardless of age. The
- * durable record is the row, and {@link OutboxDispatcher} never deletes; this is
- * the "age-out" job the {@code core_domain_event} design always assumed. Long-
- * term history belongs in the downstream analytics store, not this OLTP table.
+ * <p>Deletes events that a real {@link EventDispatchSink} accepted
+ * ({@code dispatch_state = 1} with {@code dispatched_at} set) longer ago than the
+ * retention window. Everything undelivered is <b>never</b> touched, regardless of
+ * age: pending ({@code 0}) and failed ({@code 2}) rows survive for retry / redrive
+ * and ops triage, and rows handled by the {@link LoggingEventDispatchSink}
+ * fallback have {@code dispatched_at} NULL, so the predicate cannot match them.
+ * Until a real sink is registered this job therefore deletes nothing — the table
+ * is the only copy. Once one exists, long-term history belongs in that downstream
+ * analytics store, not this OLTP table.
  *
  * <p>Deletes in bounded batches (Postgres has no {@code DELETE ... LIMIT}, so it
  * targets a capped id sub-select and loops) and uses raw {@link JdbcTemplate} so

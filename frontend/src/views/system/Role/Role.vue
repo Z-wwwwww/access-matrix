@@ -6,6 +6,7 @@ import Input from '@/components/ui/Input.vue'
 import Badge from '@/components/ui/Badge.vue'
 import { DataTable } from '@/components/shared/DataTable'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useConfirm } from '@/composables/useConfirm'
 import { useDict } from '@/composables/useDict'
 import { usePermission } from '@/composables/usePermission'
@@ -42,15 +43,18 @@ function readOnlyReason(row, builtInKey) {
   return hasRole(row.id) && !hasPermission('tenant:*') ? t('role.edit.ownRoleHint') : null
 }
 
+const startRequest = useLatestRequest()
 async function fetchData() {
+  const isLatest = startRequest()
   loading.value = true
   try {
     const res = await getRoleListApi({ page: page.value, size: pageSize.value, ...search })
+    if (!isLatest()) return
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
     }
-  } finally { loading.value = false }
+  } finally { if (isLatest()) loading.value = false }
 }
 
 function resetSearch() { search.keyword = ''; page.value = 1; fetchData() }

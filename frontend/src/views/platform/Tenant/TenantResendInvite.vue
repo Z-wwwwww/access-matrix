@@ -19,20 +19,20 @@ import { isValidEmail } from '@/lib/validators'
 const { t } = useI18n()
 
 const props = defineProps({
-  row: { type: Object, default: null }
+  row: { type: Object, default: null },
+  /** The parent runs the request; true while it does. */
+  submitting: { type: Boolean, default: false }
 })
 const emit = defineEmits(['close', 'resend'])
 
 const email = ref('')
 const original = ref('')
 const isOpen = ref(false)
-const submitting = ref(false)
 
 watch(() => props.row, (row) => {
   if (row) {
     original.value = row.contactEmail || ''
     email.value = original.value
-    submitting.value = false
     isOpen.value = true
   } else {
     isOpen.value = false
@@ -48,7 +48,6 @@ function submit() {
     toast.error(t('common.message.invalidEmail'))
     return
   }
-  submitting.value = true
   // Only send `email` when the operator actually changed it — otherwise pass
   // null so the backend re-sends to the current address without a needless
   // "correct email" write path.

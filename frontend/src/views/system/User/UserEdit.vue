@@ -8,6 +8,7 @@ import Switch from '@/components/ui/Switch.vue'
 import DeptScopeTree from '@/components/shared/DeptScopeTree.vue'
 import DeptTreeDialog from '@/components/shared/DeptTreeDialog.vue'
 import { Check } from 'lucide-vue-next'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { toast } from '@/composables/useToast'
 import { useDict } from '@/composables/useDict'
 import { isValidEmail } from '@/lib/validators'
@@ -25,7 +26,10 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:open', 'saved'])
 
-const isEdit = computed(() => !!props.user)
+/** The user being saved; `id` is null until a new one has been created. A new object per
+ * opening, so a save still running from an earlier one cannot set the id of this form. */
+const target = ref({ id: null })
+const isEdit = computed(() => !!target.value.id)
 // Protected admins (built-in admin / tenant SUPER_ADMIN) never reach this
 // drawer — the list disables their edit button, and the backend refuses
 // every mutation on them anyway. No special-casing needed here.
@@ -69,6 +73,8 @@ const saving = ref(false)
  * to 1=0). Reopening the drawer retries.
  */
 const roleLoadFailed = ref(false)
+/** True until the edited user's roles have been read: saving earlier would assign the empty set too. */
+const rolesLoading = ref(false)
 
 // The built-in Super Administrator role is singular & locked to the tenant
 // owner (the user invited at tenant creation). Hide it from the picker for
@@ -112,8 +118,11 @@ function toAssignments() {
   })
 }
 
+const startLoad = useLatestRequest()
 watch(() => props.open, async (open) => {
+  const isLatest = startLoad()
   if (!open) return
+  target.value = { id: props.user?.id ?? null }
   Object.assign(form, {
     username: props.user?.username || '',
     password: '',
@@ -130,23 +139,29 @@ watch(() => props.open, async (open) => {
   selectedRoleIds.value = []
   scopeByRole.value = {}
   roleLoadFailed.value = false
+  rolesLoading.value = !!props.user
   try {
     const r = await getRoleListApi({ page: 1, size: 100 })
+    if (!isLatest()) return
     if (r.data.code === 0) allRoles.value = r.data.data.records || []
   } catch { /* ignore */ }
   try {
     const r = await getDeptTreeApi()
+    if (!isLatest()) return
     if (r.data.code === 0) deptTree.value = r.data.data || []
   } catch { /* ignore — already-selected departments are kept as they are */ }
-  if (props.user) {
+  if (isLatest() && props.user) {
     try {
       const r = await getUserRolesApi(props.user.id)
+      if (!isLatest()) return
       if (r.data.code === 0) applyAssignments(r.data.data || [])
       else roleLoadFailed.value = true
     } catch {
+      if (!isLatest()) return
       roleLoadFailed.value = true
     }
     if (roleLoadFailed.value) toast.error(t('user.edit.message.loadRolesFailed'))
+    rolesLoading.value = false
   }
 })
 
@@ -165,6 +180,11 @@ function isRoleSelected(id) {
 }
 
 async function save() {
+  // Same minimum as Keycloak. Creation only: an existing shorter name stays editable.
+  if (!isEdit.value && form.username.trim().length < 3) {
+    toast.error(t('user.edit.message.usernameTooShort'))
+    return
+  }
   if (!isValidEmail(form.email)) {
     toast.error(t('common.message.invalidEmail'))
     return
@@ -175,6 +195,9 @@ async function save() {
     toast.error(t('user.edit.message.loadRolesFailed'))
     return
   }
+  if (rolesLoading.value) return
+  // Read before the first await: the drawer can be reopened for another user meanwhile.
+  const user = target.value
   const assignments = toAssignments()
   // Checked up front: roles are assigned AFTER the user row is saved, so letting
   // the backend refuse this would leave a half-finished save behind.
@@ -186,13 +209,11 @@ async function save() {
   }
   saving.value = true
   try {
-    let userId
-    if (isEdit.value) {
+    if (user.id) {
       // userNo は採番（read-only）なので update body に含めない。
       const body = { email: form.email, displayName: form.displayName, deptId: form.deptId, status: form.status }
-      const r = await updateUserApi(props.user.id, body)
+      const r = await updateUserApi(user.id, body)
       if (r.data.code !== 0) { toast.error(r.data.msg || t('user.edit.message.updateFailed')); return }
-      userId = props.user.id
     } else {
       // 新規時も userNo は送らない（送っても backend が無視するが、明示的に DTO 合わせ）。
       // INVITE モードでは password は無視されるが念のため空文字を送る（DTO 上 optional）。
@@ -207,18 +228,16 @@ async function save() {
       }
       const r = await addUserApi(body)
       if (r.data.code !== 0) { toast.error(r.data.msg || t('user.edit.message.createFailed')); return }
-      userId = r.data.data
+      // If the role assignment below fails, the drawer stays open and saving again updates this user.
+      user.id = r.data.data
+      emit('saved')
     }
-    const r2 = await assignUserRolesApi(userId, assignments)
-    if (r2.data.code !== 0) {
-      toast.error(r2.data.msg || t('user.edit.message.assignRolesFailed'))
-      // The new user exists by now; saving this form again would only report a duplicate.
-      if (!isEdit.value) { emit('saved'); emit('update:open', false) }
-      return
-    }
+    const r2 = await assignUserRolesApi(user.id, assignments)
+    if (r2.data.code !== 0) { toast.error(r2.data.msg || t('user.edit.message.assignRolesFailed')); return }
     toast.success(t('common.message.saveSuccessful'))
     emit('saved')
-    emit('update:open', false)
+    // Not when the drawer shows another user by now.
+    if (target.value === user) emit('update:open', false)
   } catch (e) { toast.error(e.message) }
   finally { saving.value = false }
 }
@@ -281,8 +300,8 @@ async function save() {
           <label class="text-xs text-muted-foreground block mb-1">{{ t('user.edit.label.email') }}</label>
           <Input v-model="form.email" type="email" />
         </div>
-        <!-- userNo は採番。新規時は付番前なのでフィールド非表示、編集時のみ read-only 表示。 -->
-        <div v-if="isEdit">
+        <!-- userNo は採番。フォームに番号が無い新規時（作成直後の再保存を含む）は非表示、編集時のみ read-only 表示。 -->
+        <div v-if="form.userNo">
           <label class="text-xs text-muted-foreground block mb-1">{{ t('user.edit.label.userNo') }}</label>
           <Input v-model="form.userNo" disabled />
         </div>
@@ -355,7 +374,7 @@ async function save() {
 {{ t('common.button.cancel') }}
 </button>
         <button class="h-9 px-3 rounded bg-primary text-primary-foreground text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                :disabled="saving"
+                :disabled="saving || rolesLoading || roleLoadFailed"
                 @click="save">
           {{ saving ? t('user.edit.message.saving') : t('common.button.save') }}
         </button>

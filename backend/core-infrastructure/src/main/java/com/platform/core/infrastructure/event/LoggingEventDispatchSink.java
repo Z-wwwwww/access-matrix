@@ -6,14 +6,18 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Fallback {@link EventDispatchSink} used when no real downstream sink is
- * registered. It only logs (at DEBUG, to stay quiet in production) and lets
- * the dispatcher mark the row dispatched.
+ * registered. It only logs (at DEBUG, to stay quiet in production); the
+ * dispatcher then sets {@code dispatch_state = 1} so nothing piles up as
+ * backlog, but leaves {@code dispatched_at} NULL because nobody received the
+ * event.
  *
  * <p>This is deliberate foundation-stage behaviour: the durable record is the
- * {@code core_domain_event} row itself, which is never deleted by the
- * dispatcher. "Dispatched" here means "forwarded to (currently) nothing";
- * the time-series data still accumulates in the table from day one. Register
- * a real sink (Kafka / analytics writer) when a downstream consumer exists.
+ * {@code core_domain_event} row itself. {@link OutboxRetentionJob} deletes by
+ * {@code dispatched_at}, so rows that only passed through here are kept
+ * forever and the time-series data accumulates from day one. Register a real
+ * sink (Kafka / analytics writer) when a downstream consumer exists; the rows
+ * it has never seen are those with {@code dispatch_state = 1 AND dispatched_at
+ * IS NULL}.
  *
  * <p>Not a {@code @Component} — {@link OutboxDispatcher} instantiates it as the
  * default only when {@code ObjectProvider<EventDispatchSink>} finds no bean.

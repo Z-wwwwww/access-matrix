@@ -102,7 +102,7 @@ class TenantHeaderInjectionTest {
         assertThat(com.platform.core.infrastructure.web.CoreRequestContextFilter
                 .normaliseTenant("demo")).isEqualTo("demo");
         assertThat(com.platform.core.infrastructure.web.CoreRequestContextFilter
-                .normaliseTenant(" sozonext ")).isEqualTo("sozonext");
+                .normaliseTenant(" acme ")).isEqualTo("acme");
         assertThat(com.platform.core.infrastructure.web.CoreRequestContextFilter
                 .normaliseTenant("acme-inc")).isEqualTo("acme-inc");
         assertThat(com.platform.core.infrastructure.web.CoreRequestContextFilter

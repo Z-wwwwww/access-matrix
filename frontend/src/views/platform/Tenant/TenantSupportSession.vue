@@ -17,18 +17,18 @@ import { LifeBuoy, AlertTriangle } from 'lucide-vue-next'
 const { t } = useI18n()
 
 const props = defineProps({
-  row: { type: Object, default: null }
+  row: { type: Object, default: null },
+  /** The parent runs the request; true while it does. */
+  submitting: { type: Boolean, default: false }
 })
 const emit = defineEmits(['close', 'start'])
 
 const reason = ref('')
 const isOpen = ref(false)
-const submitting = ref(false)
 
 watch(() => props.row, (row) => {
   if (row) {
     reason.value = ''
-    submitting.value = false
     isOpen.value = true
   } else {
     isOpen.value = false
@@ -45,10 +45,8 @@ function submit() {
     // Length floor stops drive-by "test" reasons from polluting audit.
     return
   }
-  submitting.value = true
   emit('start', { row: props.row, reason: trimmed })
-  // Parent owns success/fail messaging + closing the drawer; we just
-  // disable re-clicks while it runs.
+  // Parent owns success/fail messaging + closing the drawer.
 }
 </script>
 

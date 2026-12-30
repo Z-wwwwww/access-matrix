@@ -7,6 +7,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Drawer from '@/components/ui/Drawer.vue'
 import { DataTable } from '@/components/shared/DataTable'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useConfirm } from '@/composables/useConfirm'
 import { toJSTDateTimeDisp } from '@/lib/date'
 import { isValidEmail, isValidUsername } from '@/lib/validators'
@@ -51,12 +52,15 @@ function fmtDate(s) {
   return s ? toJSTDateTimeDisp(s) : '—'
 }
 
+const startRequest = useLatestRequest()
 async function fetchData() {
+  const isLatest = startRequest()
   loading.value = true
   try {
     const res = await listPlatformUsersApi({
       page: page.value, size: pageSize.value, keyword: search.keyword || undefined
     })
+    if (!isLatest()) return
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
@@ -64,9 +68,9 @@ async function fetchData() {
       toast.error(res.data.msg || t('platform.user.message.loadFailed'))
     }
   } catch (e) {
-    toast.error(e.message)
+    if (isLatest()) toast.error(e.message)
   } finally {
-    loading.value = false
+    if (isLatest()) loading.value = false
   }
 }
 

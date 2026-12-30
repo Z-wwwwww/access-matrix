@@ -72,13 +72,15 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['update:modelValue'])
+/** `search`: the text typed into the search box, for callers that can load more options. */
+const emit = defineEmits(['update:modelValue', 'search'])
 
 const open = ref(false)
 const triggerRef = ref(null)
 const panelRef = ref(null)
 const searchInputRef = ref(null)
 const searchKeyword = ref('')
+watch(searchKeyword, (kw) => emit('search', kw))
 
 // 複数選択モードでは Array、単一選択モードでは単値を扱う
 const selectedValues = computed(() => {

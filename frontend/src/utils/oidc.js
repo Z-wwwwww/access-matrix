@@ -11,6 +11,7 @@
 
 import { newCodeVerifier, deriveCodeChallenge, newState } from './pkce'
 import { currentTenant, DEFAULT_TENANT, SYSTEM_REALM, clearStoredTenant } from './tenant'
+import i18n from '@/lang'
 
 const SS_VERIFIER = 'oidc_pkce_verifier'
 const SS_STATE    = 'oidc_state'
@@ -33,7 +34,8 @@ const SS_FROM     = 'oidc_post_login_from'
  *
  * The Keycloak client must have valid-redirect-uris that match — for the
  * subdomain rollout, register a wildcard such as
- * `https://*.access-matrix.com/sso/callback`.
+ * `https://*.access-matrix.com/sso/callback`. `<origin>/login` must be registered
+ * too: logout and the forgot-password flow return there.
  */
 export function oidcConfig() {
   const env = import.meta.env
@@ -107,23 +109,19 @@ function currentUiMode() {
  * URL of the Keycloak built-in "forgot password" flow. Lands the user at
  * the email-collection page; Keycloak handles the rest (sending the
  * reset email, validating the link, prompting for a new password).
- * Returns to redirect_uri after success.
+ *
+ * Returns to /login, not to /sso/callback: the code Keycloak appends belongs to
+ * no PKCE verifier of ours. /login ignores it and starts a normal SSO login.
  */
 export function keycloakForgotPasswordUrl() {
   const cfg = oidcConfig()
   if (!cfg.enabled || !cfg.issuer || !cfg.clientId) return null
   const params = new URLSearchParams({
-    client_id:     cfg.clientId,
-    redirect_uri:  cfg.redirectUri,
-    response_type: 'code',
-    scope:         cfg.scopes,
-    // tab_id-less reset-credentials shortcut: append &kc_action=reset
-    // to a normal authorize URL → Keycloak triggers the reset-password
-    // required action immediately instead of asking for credentials.
-    kc_action:     'reset-credentials',
-    ui_mode:       currentUiMode()
+    client_id:    cfg.clientId,
+    redirect_uri: `${window.location.origin}/login`,
+    ui_mode:      currentUiMode()
   })
-  return `${cfg.issuer}/protocol/openid-connect/auth?${params}`
+  return `${cfg.issuer}/login-actions/reset-credentials?${params}`
 }
 
 /**
@@ -237,6 +235,25 @@ export async function diagnoseSsoFailure() {
   return 'recovered'
 }
 
+/** Pages show an error's message as it is, so it is a text for the user; the technical detail goes to the console. */
+function ssoError(message, detail) {
+  console.warn('[oidc]', detail)
+  return new Error(message)
+}
+
+/** POST to the realm's token endpoint; throws only when there is no answer at all. */
+async function postToken(cfg, body) {
+  try {
+    return await fetch(`${cfg.issuer}/protocol/openid-connect/token`, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body
+    })
+  } catch (e) {
+    throw ssoError(i18n.global.t('login.ssoUnreachable.title'), e)
+  }
+}
+
 /** Where the user wanted to land — preserved through the IdP round-trip. */
 export function stashReturnTo(path) {
   if (path) sessionStorage.setItem(SS_FROM, path)
@@ -260,9 +277,8 @@ export function popReturnTo() {
  */
 export async function beginLogin(opts = {}) {
   const cfg = oidcConfig()
-  if (!cfg.enabled) throw new Error('OIDC disabled (VITE_OIDC_ENABLED=false)')
-  if (!cfg.issuer || !cfg.clientId || !cfg.redirectUri) {
-    throw new Error('OIDC misconfigured — check VITE_OIDC_* env vars')
+  if (!cfg.enabled || !cfg.issuer || !cfg.clientId || !cfg.redirectUri) {
+    throw ssoError(i18n.global.t('login.message.ssoMisconfigured'), 'disabled or incomplete — check VITE_OIDC_* env vars')
   }
 
   const verifier  = newCodeVerifier()
@@ -309,18 +325,22 @@ export function beginPasswordUpdate() {
  * { accessToken, idToken, refreshToken, expiresIn }.
  *
  * Throws on:
+ *   - an `error` from the IdP (e.g. the user cancelled)
  *   - missing or mismatched state (CSRF)
  *   - missing code_verifier (browser cleared sessionStorage)
  *   - HTTP error from /token (network or invalid_grant)
  */
 export async function handleCallback(query) {
   const cfg = oidcConfig()
-  if (!cfg.enabled) throw new Error('OIDC disabled — unexpected callback')
+  if (!cfg.enabled) throw ssoError(i18n.global.t('login.message.ssoMisconfigured'), 'VITE_OIDC_ENABLED is not true')
+
+  if (query.error) throw new Error(query.error_description || query.error)
 
   const code  = query.code
   const state = query.state
-  if (!code)  throw new Error('Authorization code missing from callback')
-  if (!state) throw new Error('OAuth state missing from callback')
+  const invalid = (detail) => ssoError(i18n.global.t('login.message.ssoAttemptInvalid'), detail)
+  if (!code)  throw invalid('authorization code missing from callback')
+  if (!state) throw invalid('OAuth state missing from callback')
 
   const expectedState = sessionStorage.getItem(SS_STATE)
   const verifier      = sessionStorage.getItem(SS_VERIFIER)
@@ -328,10 +348,10 @@ export async function handleCallback(query) {
   sessionStorage.removeItem(SS_VERIFIER)
 
   if (state !== expectedState) {
-    throw new Error('OAuth state mismatch — possible CSRF; refusing to exchange code')
+    throw invalid('OAuth state mismatch — possible CSRF; refusing to exchange code')
   }
   if (!verifier) {
-    throw new Error('PKCE verifier lost — please try logging in again')
+    throw invalid('PKCE verifier lost')
   }
 
   const body = new URLSearchParams({
@@ -342,15 +362,11 @@ export async function handleCallback(query) {
     code_verifier: verifier
   })
 
-  const res = await fetch(`${cfg.issuer}/protocol/openid-connect/token`, {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body
-  })
+  const res = await postToken(cfg, body)
   if (!res.ok) {
-    let detail = ''
-    try { detail = (await res.json()).error_description || (await res.text()) } catch { /* noop */ }
-    throw new Error(`OIDC token exchange failed (${res.status}) ${detail}`)
+    let reason = ''
+    try { reason = (await res.json()).error_description || '' } catch { /* noop */ }
+    throw ssoError(reason || i18n.global.t('login.ssoUnreachable.title'), `token exchange failed (${res.status}) ${reason}`)
   }
   const json = await res.json()
   return {
@@ -382,7 +398,7 @@ export async function handleCallback(query) {
  */
 export async function refreshTokens(refreshToken) {
   const cfg = oidcConfig()
-  if (!cfg.enabled) throw new Error('OIDC disabled (VITE_OIDC_ENABLED=false)')
+  if (!cfg.enabled) throw ssoError(i18n.global.t('login.message.ssoMisconfigured'), 'VITE_OIDC_ENABLED is not true')
 
   const body = new URLSearchParams({
     grant_type:    'refresh_token',
@@ -390,16 +406,16 @@ export async function refreshTokens(refreshToken) {
     refresh_token: refreshToken
   })
 
-  const res = await fetch(`${cfg.issuer}/protocol/openid-connect/token`, {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body
-  })
+  const res = await postToken(cfg, body)
   if (!res.ok) {
     let detail = ''
     try { detail = (await res.json()).error_description || '' } catch { /* noop */ }
-    const err = new Error(`OIDC token refresh failed (${res.status}) ${detail}`)
-    err.invalidGrant = res.status === 400 || res.status === 401
+    const invalidGrant = res.status === 400 || res.status === 401
+    const err = ssoError(
+      i18n.global.t(invalidGrant ? 'common.message.sessionExpired' : 'login.ssoUnreachable.title'),
+      `token refresh failed (${res.status}) ${detail}`
+    )
+    err.invalidGrant = invalidGrant
     throw err
   }
   const json = await res.json()

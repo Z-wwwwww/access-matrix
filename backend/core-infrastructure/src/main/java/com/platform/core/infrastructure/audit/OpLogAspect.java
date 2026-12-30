@@ -6,6 +6,7 @@ import com.platform.core.common.context.RequestContext;
 import com.platform.core.common.error.BusinessException;
 import com.platform.core.common.error.ErrorCode;
 import com.platform.core.common.result.JsonResult;
+import com.platform.core.infrastructure.security.keycloak.KeycloakUserService.KeycloakOperationException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -132,11 +133,13 @@ public class OpLogAspect {
         // ("success = false AND error_code = 500"), so mapping it to a business
         // error at the HTTP layer alone left the "API errors (24h)" KPI polluted
         // by a caller retyping a name that is already taken — the very thing that
-        // mapping was for. Keep this in step with
-        // GlobalExceptionHandler.handleDuplicateKey.
+        // mapping was for. KeycloakOperationException is the same case: thrown by
+        // the service, answered as a business error. Keep this in step with
+        // GlobalExceptionHandler.handleDuplicateKey / handleKeycloak.
         Integer errorCode = thrown == null ? null
                 : (thrown instanceof BusinessException be ? be.errorCode().code()
-                : thrown instanceof DuplicateKeyException ? ErrorCode.BUSINESS_ERROR.code()
+                : thrown instanceof DuplicateKeyException
+                        || thrown instanceof KeycloakOperationException ? ErrorCode.BUSINESS_ERROR.code()
                 : ErrorCode.INTERNAL_ERROR.code());
 
         return new OpLogRecord(

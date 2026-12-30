@@ -214,11 +214,11 @@ export const antToLucide = {
 }
 
 /**
- * Categorized icon list for the picker
+ * Categorized icon list for the picker. `key` names the label: picker.icon.category.<key>
  */
 export const iconCategories = [
   {
-    label: '一般',
+    key: 'general',
     icons: [
       'Home', 'LayoutDashboard', 'Settings', 'Search', 'Filter', 'SlidersHorizontal',
       'LayoutGrid', 'Table', 'Kanban', 'List', 'ListOrdered', 'ListTree', 'ListChecks',
@@ -226,7 +226,7 @@ export const iconCategories = [
     ]
   },
   {
-    label: 'ユーザー・セキュリティ',
+    key: 'security',
     icons: [
       'User', 'Users', 'UserPlus', 'UserCheck', 'UserX', 'UserRoundCog',
       'Shield', 'ShieldCheck', 'ShieldAlert', 'Lock', 'Unlock', 'Key', 'KeyRound',
@@ -234,7 +234,7 @@ export const iconCategories = [
     ]
   },
   {
-    label: 'ファイル・フォルダ',
+    key: 'file',
     icons: [
       'File', 'FileText', 'FilePlus', 'FileEdit', 'FileSearch', 'FileCode', 'Files',
       'Folder', 'FolderOpen', 'FolderPlus', 'Inbox',
@@ -242,14 +242,14 @@ export const iconCategories = [
     ]
   },
   {
-    label: '通知・メッセージ',
+    key: 'notification',
     icons: [
       'Bell', 'BellRing', 'BellOff', 'Mail', 'MailOpen',
       'MessageSquare', 'MessageCircle', 'Send'
     ]
   },
   {
-    label: '操作',
+    key: 'action',
     icons: [
       'Plus', 'Minus', 'X', 'Check', 'CheckCircle', 'XCircle',
       'Pencil', 'PenLine', 'Trash2', 'RefreshCw', 'RotateCcw', 'Undo', 'Redo',
@@ -258,14 +258,14 @@ export const iconCategories = [
     ]
   },
   {
-    label: '方向',
+    key: 'direction',
     icons: [
       'ChevronRight', 'ChevronDown', 'ChevronUp', 'ChevronLeft',
       'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'
     ]
   },
   {
-    label: 'ステータス',
+    key: 'status',
     icons: [
       'AlertTriangle', 'AlertCircle', 'Info', 'HelpCircle', 'Zap', 'Lightbulb', 'Sparkles',
       'Star', 'Heart', 'Bookmark', 'BookmarkCheck', 'Flag', 'Tag', 'Tags',
@@ -273,11 +273,11 @@ export const iconCategories = [
     ]
   },
   {
-    label: '日付・時間',
+    key: 'date',
     icons: ['Calendar', 'CalendarDays', 'CalendarCheck', 'Clock', 'ClockArrowDown', 'Timer', 'History']
   },
   {
-    label: 'ビジネス',
+    key: 'business',
     icons: [
       'Building', 'Building2', 'Store', 'Hotel', 'MapPin', 'Map', 'Navigation', 'Globe', 'GlobeLock',
       'CreditCard', 'Wallet', 'Receipt', 'DollarSign', 'JapaneseYen', 'Handshake',
@@ -286,7 +286,7 @@ export const iconCategories = [
     ]
   },
   {
-    label: 'デバイス・テクノロジー',
+    key: 'device',
     icons: [
       'Monitor', 'Smartphone', 'Tablet', 'Laptop', 'Printer', 'HardDrive',
       'Wifi', 'WifiOff', 'Bluetooth', 'Network',
@@ -295,11 +295,11 @@ export const iconCategories = [
     ]
   },
   {
-    label: 'メディア',
+    key: 'media',
     icons: ['Image', 'Camera', 'Video', 'Mic', 'Volume2', 'VolumeX', 'Sun', 'Moon', 'Palette', 'Paintbrush']
   },
   {
-    label: 'ホテル・生活',
+    key: 'living',
     icons: [
       'Bed', 'Bath', 'Utensils', 'Coffee', 'Wine', 'Cigarette',
       'Car', 'Bus', 'Bike',
@@ -309,7 +309,7 @@ export const iconCategories = [
     ]
   },
   {
-    label: '図形',
+    key: 'shape',
     icons: ['CircleDot', 'Circle', 'Square', 'Triangle', 'Hexagon']
   }
 ]

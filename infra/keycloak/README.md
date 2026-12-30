@@ -109,6 +109,7 @@ infra/keycloak/new-tenant.sh acme "Acme Inc."
      `https://acme.access-matrix.com/sso/callback`（开发环境用
      `http://localhost:5273/sso/callback`）。在每个 realm 的 client 上注册一条通配符
      `https://*.access-matrix.com/sso/callback` 即可一次性覆盖所有租户。
+     同一站点的 `/login` 也要登记：登出和「忘记密码」完成后会回到那里，未登记会被 Keycloak 拒绝。
    - **Client scopes** → 在 `access-matrix-backend`-dedicated scope 上，新增一个名为 `tid` 的 hardcoded-claim mapper，claim 名 `tid`，claim 值等于 realm 名。这正是将 `tenant_id` 透传到下游每个 API 调用的关键。
    - **Client scopes** → 确保 `email`、`profile`、`roles` 在 "Default" 已分配 scope 中。
    - **Users** → 至少创建一个管理员，设置非临时密码，邮箱标记为已验证。

@@ -12,6 +12,7 @@ import MenuPicker from '@/components/shared/MenuPicker.vue'
 import LucideIcon from '@/components/shared/LucideIcon.vue'
 import { DataTable } from '@/components/shared/DataTable'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useConfirm } from '@/composables/useConfirm'
 import { useMenuTitle } from '@/composables/useMenuTitle'
 import { useDict } from '@/composables/useDict'
@@ -147,16 +148,19 @@ const columns = computed(() => [
   { key: 'actions',        title: t('menu.column.actions'), align: 'center' }
 ])
 
+const startRequest = useLatestRequest()
 async function fetchData() {
+  const isLatest = startRequest()
   loading.value = true
   try {
     const res = await getMenuIndexApi()
+    if (!isLatest()) return
     if (res.data.code === 0) {
       list.value = res.data.data || []
       // 默认展开根
       list.value.filter(m => !m.parentId).forEach(m => expanded.value.add(m.id))
     }
-  } finally { loading.value = false }
+  } finally { if (isLatest()) loading.value = false }
 }
 
 function toggle(id) {

@@ -37,7 +37,7 @@
 | Select | src/components/ui/Select.vue | ドロップダウン選択（Teleportポップアップ、圆润UI、チェックマーク付き、`multiple` prop で複数選択モード対応・modelValue は Array） | AI | 2026-04-09 |
 | Switch | src/components/ui/Switch.vue | トグルスイッチ（checkedValue/uncheckedValue 対応、ステータス切替等に使用） | AI | 2026-04-10 |
 | ExportFileButton | src/components/shared/ExportFileButton.vue | 汎用ファイルエクスポートボタン（URL指定POST→blob→ダウンロード、where/filtered/selection対応） | AI | 2026-04-12 |
-| UserPicker | src/components/shared/UserPicker.vue | アクティブユーザー下拉選択器（/admin/user/list?page=1&size=500 を取得し {label,value} に変換、検索可能、clearable） | AI | 2026-05-21 |
+| UserPicker | src/components/shared/UserPicker.vue | アクティブユーザー下拉選択器（/admin/user/list の先頭 500 件 + 入力文字でのサーバー検索、選択中ユーザーは id で補完、clearable） | AI | 2026-05-21 |
 | Checkbox | src/components/ui/Checkbox.vue | チェックボックス（v-model boolean / 配列モード `:value` 対応、`label` / slot、`indeterminate` / `error` 対応、全プロジェクト統一スタイル） | AI | 2026-04-13 |
 | Radio | src/components/ui/Radio.vue | ラジオボタン単体（v-model + `:value` + `name`、カスタムラベルは default slot） | AI | 2026-04-13 |
 | Collapse | src/components/ui/Collapse.vue | 折りたたみパネル（v-model open、`title` / `extra` slot、variant: card/bordered/plain、`defaultOpen`/`disabled` 対応） | AI | 2026-04-13 |

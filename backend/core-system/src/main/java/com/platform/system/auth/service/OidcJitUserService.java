@@ -1,23 +1,35 @@
 package com.platform.system.auth.service;
 
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.platform.core.common.dict.CommonStatus;
 import com.platform.core.common.id.IdGenerator;
 import com.platform.core.infrastructure.numbering.NumberingService;
 import com.platform.system.rbac.service.BuiltInRoleLookup;
+import com.platform.core.infrastructure.security.ClientIpResolver;
+import com.platform.core.infrastructure.security.ForceLogoutService;
+import com.platform.core.infrastructure.security.JwtIssuer;
 import com.platform.core.infrastructure.security.OidcUserResolver;
 import com.platform.system.auth.entity.UserEntity;
 import com.platform.system.auth.mapper.PasswordResetTokenMapper;
 import com.platform.system.auth.mapper.UserMapper;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.time.Duration;
+import java.time.Instant;
 
 /**
  * Just-In-Time provisioning of a business {@code core_auth_user} row from a
@@ -57,12 +69,30 @@ public class OidcJitUserService implements OidcUserResolver {
     /** core_auth_user.display_name is VARCHAR(128). */
     private static final int DISPLAY_NAME_MAX = 128;
 
+    /** Redis marker "this Keycloak session has its login row": {prefix}{tenant}:{sid}. */
+    private static final String SESSION_KEY_PREFIX = "core:auth:sso-session:";
+    /** A session that lives longer gets a row per day, so its user stays in the daily figures. */
+    private static final Duration SESSION_TTL = Duration.ofHours(24);
+
     private final UserMapper userMapper;
     /** Only for the "already migrated off SSO" guard on the legacy-bind branch. */
     private final PasswordResetTokenMapper resetTokenMapper;
     private final BuiltInRoleLookup roleLookup;
     private final NumberingService numberingService;
     private final TransactionTemplate tx;
+    private final LoginAuditService loginAudit;
+    private final ClientIpResolver clientIpResolver;
+    private final ForceLogoutService forceLogoutService;
+    private final StringRedisTemplate redis;
+
+    /**
+     * Sessions this node has already asked Redis about. Much shorter than {@link #SESSION_TTL}:
+     * an entry that outlives the Redis marker delays the next day's row.
+     */
+    private final Cache<String, Boolean> checkedSessions = Caffeine.newBuilder()
+            .maximumSize(10_000)
+            .expireAfterWrite(Duration.ofMinutes(10))
+            .build();
 
     /**
      * Defaults match {@link com.platform.core.infrastructure.config.properties.AppSecurityProperties.Jwt}
@@ -100,12 +130,68 @@ public class OidcJitUserService implements OidcUserResolver {
     public OidcJitUserService(UserMapper userMapper, BuiltInRoleLookup roleLookup,
                               NumberingService numberingService,
                               PasswordResetTokenMapper resetTokenMapper,
-                              PlatformTransactionManager txManager) {
+                              PlatformTransactionManager txManager,
+                              LoginAuditService loginAudit,
+                              ClientIpResolver clientIpResolver,
+                              ForceLogoutService forceLogoutService,
+                              StringRedisTemplate redis) {
         this.userMapper = userMapper;
         this.resetTokenMapper = resetTokenMapper;
         this.roleLookup = roleLookup;
         this.numberingService = numberingService;
         this.tx = new TransactionTemplate(txManager);
+        this.loginAudit = loginAudit;
+        this.clientIpResolver = clientIpResolver;
+        this.forceLogoutService = forceLogoutService;
+        this.redis = redis;
+    }
+
+    @Override
+    public String resolveBusinessUserId(Jwt jwt) {
+        String userId = resolveInTransaction(jwt);
+        if (userId != null) {
+            recordLogin(jwt, userId);
+        }
+        return userId;
+    }
+
+    /**
+     * Keycloak does not tell us about logins, so the first request of a session (tenant +
+     * {@code sid}) counts as one. Tokens we sign ourselves carry no {@code sid}: password
+     * logins are recorded by {@code AuthService}, support sessions are not logins of this user.
+     */
+    private void recordLogin(Jwt jwt, String userId) {
+        String sid = jwt.getClaimAsString("sid");
+        if (sid == null || sid.isBlank() || jwt.hasClaim(JwtIssuer.CLAIM_ACT)) {
+            return;
+        }
+        String tid = jwt.getClaimAsString(tenantClaim);
+        String session = tid + ":" + sid;
+        // Marked before Redis is asked: during an outage a session waits for Redis once, not per request.
+        if (checkedSessions.asMap().putIfAbsent(session, Boolean.TRUE) != null) {
+            return;
+        }
+        try {
+            // ForceLogoutFilter runs after this resolver, so a revoked token gets here too.
+            if (isRevoked(jwt, tid, userId)
+                    || !Boolean.TRUE.equals(redis.opsForValue()
+                            .setIfAbsent(SESSION_KEY_PREFIX + session, userId, SESSION_TTL))) {
+                return;
+            }
+            HttpServletRequest req = RequestContextHolder.getRequestAttributes()
+                    instanceof ServletRequestAttributes attrs ? attrs.getRequest() : null;
+            loginAudit.record(tid, userId, jwt.getClaimAsString(usernameClaim), clientIpResolver.resolve(req),
+                    req == null ? null : req.getHeader("User-Agent"), true, null);
+        } catch (RuntimeException e) {
+            log.warn("SSO login of user {} (tenant {}) not recorded: {}", userId, tid, e.toString());
+        }
+    }
+
+    /** Same rule as {@code ForceLogoutFilter}. */
+    private boolean isRevoked(Jwt jwt, String tid, String userId) {
+        long kickAt = Math.max(forceLogoutService.kickOutAt(userId), forceLogoutService.tenantKickOutAt(tid));
+        Instant iat = jwt.getIssuedAt();
+        return kickAt > 0 && (iat == null || iat.getEpochSecond() <= kickAt);
     }
 
     /**
@@ -113,8 +199,7 @@ public class OidcJitUserService implements OidcUserResolver {
      * once more and finds the winner's row. PostgreSQL aborts a transaction at the failed
      * INSERT, so each attempt gets its own.
      */
-    @Override
-    public String resolveBusinessUserId(Jwt jwt) {
+    private String resolveInTransaction(Jwt jwt) {
         try {
             return tx.execute(status -> resolve(jwt));
         } catch (DuplicateKeyException lostRace) {
@@ -350,7 +435,7 @@ public class OidcJitUserService implements OidcUserResolver {
      * iat is after the kick so {@code ForceLogoutFilter} passes it, and this resolver
      * used to hand back the business id with no status check at all. Console says
      * disabled, user keeps working — the exact failure this project already recorded
-     * once (the {@code sozo-admin2} incident) and fixed only on the Keycloak side.
+     * once (the {@code acme-admin2} incident) and fixed only on the Keycloak side.
      *
      * <p>Checking here makes the DB flag authoritative on the OIDC path too, matching
      * what {@code AuthService.login} has always enforced for the break-glass path.

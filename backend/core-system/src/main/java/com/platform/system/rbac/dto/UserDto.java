@@ -45,7 +45,9 @@ public final class UserDto {
     // userNo は採番（NumberingService.next("USER", ...)）で自動付番。
     // 旧クライアント互換のためフィールドが届いても無視する（DTO に持たない＝Jackson が黙って捨てる）。
     public record CreateRequest(
-            @NotBlank @Size(max = 64) String username,
+            // Keycloak refuses usernames shorter than 3. Creation only: existing
+            // accounts with a shorter name stay valid everywhere else.
+            @NotBlank @Size(min = 3, max = 64) String username,
             // Optional at the bean level (INVITE mode sends none / an empty string).
             // DIRECT mode validates presence + length/complexity in the service via
             // PasswordPolicyService — so we only cap the max here, never require a min

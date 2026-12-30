@@ -8,6 +8,7 @@ import Switch from '@/components/ui/Switch.vue'
 import Drawer from '@/components/ui/Drawer.vue'
 import { DataTable } from '@/components/shared/DataTable'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useConfirm } from '@/composables/useConfirm'
 import { useDict } from '@/composables/useDict'
 import { usePermission } from '@/composables/usePermission'
@@ -48,16 +49,19 @@ function fmtTime(s) {
   return toJSTDateTimeFullDisp(s) || '—'
 }
 
+const startListRequest = useLatestRequest()
 async function fetchData() {
+  const isLatest = startListRequest()
   loading.value = true
   try {
     const res = await getJobListApi({ page: page.value, size: pageSize.value, keyword: search.keyword })
+    if (!isLatest()) return
     if (res.data.code === 0) {
       list.value = res.data.data.records || []
       total.value = res.data.data.total || 0
     }
   } finally {
-    loading.value = false
+    if (isLatest()) loading.value = false
   }
 }
 
@@ -158,16 +162,19 @@ const triggerLabel = (v) => jobTriggerType.label(v)
 const runStatusLabel = (v) => (v ? jobRunStatus.label(v) : t('job.runStatus.none'))
 const runStatusClass = (v) => jobRunStatus.cssClass(v) || 'text-muted-foreground'
 
+const startLogRequest = useLatestRequest()
 async function fetchLogs() {
+  const isLatest = startLogRequest()
   logLoading.value = true
   try {
     const res = await getJobLogListApi({ jobCode: logJobCode.value, page: logPage.value, size: logPageSize.value })
+    if (!isLatest()) return
     if (res.data.code === 0) {
       logList.value = res.data.data.records || []
       logTotal.value = res.data.data.total || 0
     }
   } finally {
-    logLoading.value = false
+    if (isLatest()) logLoading.value = false
   }
 }
 

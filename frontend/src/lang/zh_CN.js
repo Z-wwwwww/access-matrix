@@ -23,6 +23,9 @@ export default {
       notFound: '字典或字典项不存在',
       invalidValue: '无效的字典值'
     },
+    password: {
+      tooLong: '密码过长：最多 72 个字母或数字，约合 24 个汉字'
+    },
     passwordReset: {
       notApplied: '密码未能保存。此重置链接已被使用，请联系管理员重新发送。'
     },
@@ -148,11 +151,14 @@ export default {
       saveSuccessful: '保存成功',
       saveFailed: '保存失败',
       deleteSuccessful: '删除成功',
+      userDeleted: '(已删除)',
+      userNameUnavailable: '(无法显示姓名)',
       loading: '加载中',
       processing: '处理中...',
       sending: '发送中...',
       loginSuccessful: '登录成功',
       networkError: '网络错误',
+      serverError: '服务器错误',
       sessionExpired: '会话已过期',
       operationSuccessful: '操作成功',
       operationFailed: '操作失败',
@@ -188,6 +194,13 @@ export default {
   },
 
   layout: {
+    palette: {
+      warm: '陶土铁锈',
+      brick: '砖红',
+      ochre: '赭黄',
+      pine: '暗松绿',
+      slate: '灰紫'
+    },
     header: {
       profile: '个人资料',
       password: '修改密码',
@@ -252,7 +265,11 @@ export default {
       loginFailed: '登录失败',
       sessionExpired: '会话已过期或已被登出，请重新登录。',
       noAccess: '您的账号暂无可访问的页面，请联系管理员为您分配角色。',
-      ssoFailed: 'SSO 登录失败'
+      ssoFailed: 'SSO 登录失败',
+      ssoMisconfigured: 'SSO 配置不正确，请联系管理员。',
+      ssoAttemptInvalid: '本次登录已失效，请重新登录。',
+      ssoReturning: '正在返回登录页…',
+      profileFailed: '无法读取您的用户信息'
     }
   },
 
@@ -300,7 +317,7 @@ export default {
         usernamePlaceholder: 'ops2',
         usernameHint: '小写字母数字、连字符、下划线；创建后不可修改。',
         displayNamePlaceholder: '运维张三',
-        emailPlaceholder: 'ops2@example.com',
+        emailPlaceholder: "ops2{'@'}example.com",
         creating: '创建中...',
         doneIntro: '已创建「{username}」。',
         emailSent: '凭据邮件已发送至 {email}（含登录地址、用户名、临时密码；用户登录后需修改密码）。',
@@ -423,7 +440,7 @@ export default {
         placeholder: {
           tenantCode: 'acme',
           displayName: 'Acme 公司',
-          contactEmail: 'admin@acme.example',
+          contactEmail: "admin{'@'}acme.example",
           adminUsername: 'admin'
         },
         hint: {
@@ -434,7 +451,7 @@ export default {
         error: {
           invalidCode: '租户代码必须是小写 RFC1035 标签（小写字母、数字、连字符）',
           missingDisplayName: '请输入显示名称',
-          invalidAdminUsername: '管理员用户名须以小写字母开头，且只能包含小写字母、数字、连字符和下划线'
+          invalidAdminUsername: '管理员用户名需 3-64 位，小写字母或数字开头，仅含小写字母、数字、连字符、下划线'
         },
         saving: '保存中...'
       },
@@ -515,6 +532,7 @@ export default {
         },
         message: {
           started: '已开始支持会话（{tenantCode}）',
+          alreadyActive: '当前已有进行中的支持会话，请先退出后再开始新的会话',
           startFailed: '开始支持会话失败',
           terminated: '已结束支持会话'
         }
@@ -527,7 +545,7 @@ export default {
           title: '重新发送管理员邀请',
           body: '为「{displayName}」（{tenantCode}）的管理员重新发送入驻邀请。',
           emailLabel: '发送至',
-          emailPlaceholder: 'admin@example.com',
+          emailPlaceholder: "admin{'@'}example.com",
           emailHint: '已预填当前联系邮箱。改成正确地址即可纠正（同时更新用户、Keycloak 和租户联系邮箱）；不改则仅重新发送。',
           tokenNote: '将生成新的邀请链接，之前的链接随即失效。',
           activatedNote: '仅在管理员尚未激活时有效。',
@@ -789,6 +807,7 @@ export default {
       },
       message: {
         noRoles: '暂无角色',
+        usernameTooShort: '登录ID 至少需要 3 个字符',
         saving: '保存中...',
         updateFailed: '更新失败',
         createFailed: '创建失败',
@@ -918,8 +937,6 @@ export default {
     },
     message: {
       noDepts: '暂无部门',
-      loadUsersFailed: '获取用户列表失败',
-      userDeleted: '(已删除)',
       deleteFailed: '删除失败'
     },
     tooltip: {
@@ -1048,7 +1065,22 @@ export default {
     icon: {
       selectPlaceholder: '选择图标',
       searchPlaceholder: '搜索图标...',
-      noResults: '没有匹配的图标'
+      noResults: '没有匹配的图标',
+      category: {
+        general: '通用',
+        security: '用户与安全',
+        file: '文件与文件夹',
+        notification: '通知与消息',
+        action: '操作',
+        direction: '方向',
+        status: '状态',
+        date: '日期与时间',
+        business: '商务',
+        device: '设备与技术',
+        media: '媒体',
+        living: '酒店与生活',
+        shape: '图形'
+      }
     }
   },
 

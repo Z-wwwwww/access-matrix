@@ -9,16 +9,17 @@ const STORAGE_KEY_PALETTE = 'theme-palette'
  * / `.dark` rules in main.css — only the brand accent differs. `warm`
  * (terracotta) is the default and sets no `data-palette` attribute; the others
  * are applied as `data-palette="brick|ochre|pine|slate"`. Each entry exposes a
- * 3-color swatch (background, card surface, accent) for the picker.
+ * 3-color swatch (background, card surface, accent) for the picker; its label is
+ * layout.palette.<value>.
  */
 const WARM_BG = '#f4efe9'
 const WARM_CARD = '#ffffff'
 export const PALETTES = [
-  { value: 'warm',  label: '陶土铁锈', swatch: { bg: WARM_BG, card: WARM_CARD, primary: '#b5532f' } },
-  { value: 'brick', label: '砖红',     swatch: { bg: WARM_BG, card: WARM_CARD, primary: '#a8392f' } },
-  { value: 'ochre', label: '赭黄',     swatch: { bg: WARM_BG, card: WARM_CARD, primary: '#9a6b2a' } },
-  { value: 'pine',  label: '暗松绿',   swatch: { bg: WARM_BG, card: WARM_CARD, primary: '#3f6f5e' } },
-  { value: 'slate', label: '灰紫',     swatch: { bg: WARM_BG, card: WARM_CARD, primary: '#5a5470' } }
+  { value: 'warm',  swatch: { bg: WARM_BG, card: WARM_CARD, primary: '#b5532f' } },
+  { value: 'brick', swatch: { bg: WARM_BG, card: WARM_CARD, primary: '#a8392f' } },
+  { value: 'ochre', swatch: { bg: WARM_BG, card: WARM_CARD, primary: '#9a6b2a' } },
+  { value: 'pine',  swatch: { bg: WARM_BG, card: WARM_CARD, primary: '#3f6f5e' } },
+  { value: 'slate', swatch: { bg: WARM_BG, card: WARM_CARD, primary: '#5a5470' } }
 ]
 
 const PALETTE_VALUES = PALETTES.map(p => p.value)

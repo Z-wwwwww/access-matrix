@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useMenuStore } from '@/stores/menu'
 import { useTabsStore } from '@/stores/tabs'
@@ -18,6 +19,7 @@ import { handleCallback, popReturnTo } from '@/utils/oidc'
  */
 const router    = useRouter()
 const route     = useRoute()
+const { t }     = useI18n()
 const authStore = useAuthStore()
 const menuStore = useMenuStore()
 const tabsStore = useTabsStore()
@@ -54,16 +56,17 @@ onMounted(async () => {
     } catch (e) {
       console.error('[sso-callback] fetchUserInfo failed:', e)
       authStore.clearAuth()
-      throw new Error(`Profile lookup failed: ${(e && e.message) || 'unknown'}`)
+      const text = t('login.message.profileFailed')
+      throw new Error(e?.message ? `${text} — ${e.message}` : text)
     }
 
     router.replace(popReturnTo())
   } catch (err) {
     console.error('[sso-callback] error:', err)
-    errorMsg.value = err.message || 'SSO sign-in failed'
+    errorMsg.value = err.message || t('login.message.ssoFailed')
     // 3 s instead of 1.5 s so the user actually has time to read the
     // message; carry detail through query so login page can show it too.
-    const detail = encodeURIComponent(err.message || 'unknown')
+    const detail = encodeURIComponent(err.message || '')
     setTimeout(() => router.replace({ path: '/login', query: { sso_error: '1', detail } }), 3000)
   }
 })
@@ -77,9 +80,9 @@ onMounted(async () => {
         <p class="text-sm text-muted-foreground mt-2">Exchanging credentials with the identity provider.</p>
       </div>
       <div v-else>
-        <h1 class="text-xl font-medium text-destructive">Sign-in failed</h1>
+        <h1 class="text-xl font-medium text-destructive">{{ t('login.message.ssoFailed') }}</h1>
         <p class="text-sm text-muted-foreground mt-2 break-all">{{ errorMsg }}</p>
-        <p class="text-xs text-muted-foreground mt-4">Redirecting to login…</p>
+        <p class="text-xs text-muted-foreground mt-4">{{ t('login.message.ssoReturning') }}</p>
       </div>
     </div>
   </div>

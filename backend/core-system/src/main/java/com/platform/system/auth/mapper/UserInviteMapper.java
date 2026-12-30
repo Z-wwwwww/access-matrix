@@ -20,7 +20,7 @@ import java.time.OffsetDateTime;
  * that the SPA derives from the SUBDOMAIN — but the email link is built from the
  * single global {@code app.mail.base-url}, so for a first-time recipient (nothing
  * in localStorage, apex/reserved host) it resolves to the {@code demo} fallback.
- * Verified against the real DB: a {@code sozonext} token is found by the intended
+ * Verified against the real DB: an {@code acme} token is found by the intended
  * SQL and by 0 rows once {@code AND tenant_id = 'demo'} is appended, and the claim
  * UPDATE likewise affects 0 rows — which callers must read as "already used". Net
  * effect before these annotations: every invite / password-reset link outside the

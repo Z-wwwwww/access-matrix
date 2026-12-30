@@ -30,6 +30,9 @@ export default {
       notFound: '辞書または辞書項目が見つかりません',
       invalidValue: '不正な辞書値です'
     },
+    password: {
+      tooLong: 'パスワードが長すぎます。英数字なら 72 文字、日本語なら約 24 文字までです'
+    },
     passwordReset: {
       notApplied: 'パスワードを保存できませんでした。このリセットリンクは使用済みです。管理者に再発行を依頼してください。'
     },
@@ -155,11 +158,14 @@ export default {
       saveSuccessful: '保存しました',
       saveFailed: '保存に失敗しました',
       deleteSuccessful: '削除しました',
+      userDeleted: '(削除済)',
+      userNameUnavailable: '(氏名を表示できません)',
       loading: '読み込み中',
       processing: '処理中...',
       sending: '送信中...',
       loginSuccessful: 'ログインしました',
       networkError: 'ネットワークエラー',
+      serverError: 'サーバーエラー',
       sessionExpired: 'セッションが切れました',
       operationSuccessful: '操作が完了しました',
       operationFailed: '操作に失敗しました',
@@ -195,6 +201,13 @@ export default {
   },
 
   layout: {
+    palette: {
+      warm: 'テラコッタ',
+      brick: 'レンガ',
+      ochre: '黄土色',
+      pine: 'パイングリーン',
+      slate: 'グレーパープル'
+    },
     header: {
       profile: 'プロフィール',
       password: 'パスワード変更',
@@ -259,7 +272,11 @@ export default {
       loginFailed: 'ログインに失敗しました',
       sessionExpired: 'セッションの有効期限が切れたか、ログアウトされました。再度サインインしてください。',
       noAccess: 'このアカウントにはまだアクセスできるページがありません。管理者にロールの割り当てを依頼してください。',
-      ssoFailed: 'SSO ログインに失敗しました'
+      ssoFailed: 'SSO ログインに失敗しました',
+      ssoMisconfigured: 'SSO の設定が正しくありません。管理者にお問い合わせください。',
+      ssoAttemptInvalid: 'このログイン操作は無効になりました。もう一度ログインしてください。',
+      ssoReturning: 'ログイン画面に戻ります…',
+      profileFailed: 'ユーザー情報を取得できませんでした'
     }
   },
 
@@ -307,7 +324,7 @@ export default {
         usernamePlaceholder: 'ops2',
         usernameHint: '小文字英数字・ハイフン・アンダースコア。作成後は変更不可。',
         displayNamePlaceholder: '運用 太郎',
-        emailPlaceholder: 'ops2@example.com',
+        emailPlaceholder: "ops2{'@'}example.com",
         creating: '作成中...',
         doneIntro: '「{username}」を作成しました。',
         emailSent: 'ログイン情報メールを {email} に送信しました（ログイン URL・ユーザー名・一時パスワードを記載。ログイン後に変更が必要）。',
@@ -433,7 +450,7 @@ export default {
         placeholder: {
           tenantCode: 'acme',
           displayName: 'Acme 株式会社',
-          contactEmail: 'admin@acme.example',
+          contactEmail: "admin{'@'}acme.example",
           adminUsername: 'admin'
         },
         hint: {
@@ -444,7 +461,7 @@ export default {
         error: {
           invalidCode: 'テナントコードは小文字英数字・ハイフン（RFC1035 ラベル）で入力してください',
           missingDisplayName: '表示名を入力してください',
-          invalidAdminUsername: '管理者ユーザー名は英小文字始まり、英数字・ハイフン・アンダースコアのみ'
+          invalidAdminUsername: '管理者ユーザー名は3〜64文字、小文字英数字で始まり、小文字英数字・ハイフン・アンダースコアのみ使用できます'
         },
         saving: '送信中...'
       },
@@ -525,6 +542,7 @@ export default {
         },
         message: {
           started: 'サポートセッションを開始しました（{tenantCode}）',
+          alreadyActive: '進行中のサポートセッションがあります。終了してから新しいセッションを開始してください',
           startFailed: 'サポートセッション開始に失敗',
           terminated: 'サポートセッションを終了しました'
         }
@@ -537,7 +555,7 @@ export default {
           title: '管理者招待の再送',
           body: '「{displayName}」（{tenantCode}）の管理者へオンボーディング招待を再送します。',
           emailLabel: '送信先',
-          emailPlaceholder: 'admin@example.com',
+          emailPlaceholder: "admin{'@'}example.com",
           emailHint: '現在の連絡先メールを初期表示しています。誤りを直すには書き換えてください（ユーザー・Keycloak・テナント連絡先を更新）。そのままなら再送のみ。',
           tokenNote: '新しい招待リンクを発行します。以前のリンクは無効になります。',
           activatedNote: '管理者が未アクティベートの場合のみ有効です。',
@@ -799,6 +817,7 @@ export default {
       },
       message: {
         noRoles: 'ロールがありません',
+        usernameTooShort: 'ログインIDは 3 文字以上にしてください',
         saving: '保存中...',
         updateFailed: '更新失敗',
         createFailed: '作成失敗',
@@ -928,8 +947,6 @@ export default {
     },
     message: {
       noDepts: '部署がありません',
-      loadUsersFailed: 'ユーザー一覧の取得に失敗しました',
-      userDeleted: '(削除済)',
       deleteFailed: '削除失敗'
     },
     tooltip: {
@@ -1058,7 +1075,22 @@ export default {
     icon: {
       selectPlaceholder: 'アイコンを選択',
       searchPlaceholder: 'アイコンを検索...',
-      noResults: '該当するアイコンがありません'
+      noResults: '該当するアイコンがありません',
+      category: {
+        general: '一般',
+        security: 'ユーザー・セキュリティ',
+        file: 'ファイル・フォルダ',
+        notification: '通知・メッセージ',
+        action: '操作',
+        direction: '方向',
+        status: 'ステータス',
+        date: '日付・時間',
+        business: 'ビジネス',
+        device: 'デバイス・テクノロジー',
+        media: 'メディア',
+        living: 'ホテル・生活',
+        shape: '図形'
+      }
     }
   },
 

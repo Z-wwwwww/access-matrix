@@ -163,10 +163,11 @@ T3  拥有者看到 "From IP 198.51.100.x" —— 不是自己 —— 打开 SPA
 
 如果你想要更广的广播（比如 PagerDuty webhook、Slack 频道、
 所有超级管理员一起收到），可以在审计日志下游加个消费者 ——
-`LoginAuditService.record(...)` 会把每一次登录尝试都写进
-`core_auth_login_log`，包括 `success` 和 `failure_reason`。
-跑个定时任务监控 SUPER_ADMIN 账号上 `success=true AND mode=oidc`
-的行，就能以你想要的粒度拿到同一份信号。
+每次应急登录成功都会在 `core_oplog` 写一行
+`module='system' AND action='auth.breakGlass'`，
+跑个定时任务监控这些行，就能以你想要的粒度拿到同一份信号。
+不要用 `core_auth_login_log` 的 `success=true` 行来判断：
+普通的 SSO 登录也写在那里，两者没有区分字段。
 
 邮件发送是**尽力而为**的 —— 如果 SMTP 也挂了（很可能这次让操作员
 不得不动用 break-glass 的事故，本身就把 SMTP 一起带下水了），

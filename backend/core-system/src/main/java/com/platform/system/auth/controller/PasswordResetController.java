@@ -145,7 +145,7 @@ public class PasswordResetController {
         //    and verified against the real DB. Its @InterceptorIgnore annotations got
         //    the token lookup out of the way, but the next statements in the same
         //    request were left scoped to the header:
-        //      - findByIdAndTenant(<user>, 'sozonext') plus an injected
+        //      - findByIdAndTenant(<user>, 'acme') plus an injected
         //        tenant_id = 'demo' contradicts and returns null, so NOT_FOUND is
         //        thrown AFTER the single-use token was already burned — the link is
         //        dead and only an operator can mint another;

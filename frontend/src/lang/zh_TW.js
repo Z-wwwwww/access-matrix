@@ -23,6 +23,9 @@ export default {
       notFound: '字典或字典項不存在',
       invalidValue: '無效的字典值'
     },
+    password: {
+      tooLong: '密碼過長：最多 72 個字母或數字，約合 24 個中文字'
+    },
     passwordReset: {
       notApplied: '密碼未能儲存。此重設連結已被使用，請聯絡管理員重新發送。'
     },
@@ -148,11 +151,14 @@ export default {
       saveSuccessful: '儲存成功',
       saveFailed: '儲存失敗',
       deleteSuccessful: '刪除成功',
+      userDeleted: '(已刪除)',
+      userNameUnavailable: '(無法顯示姓名)',
       loading: '載入中',
       processing: '處理中...',
       sending: '傳送中...',
       loginSuccessful: '登入成功',
       networkError: '網路錯誤',
+      serverError: '伺服器錯誤',
       sessionExpired: '工作階段已過期',
       operationSuccessful: '操作成功',
       operationFailed: '操作失敗',
@@ -188,6 +194,13 @@ export default {
   },
 
   layout: {
+    palette: {
+      warm: '陶土鐵鏽',
+      brick: '磚紅',
+      ochre: '赭黃',
+      pine: '暗松綠',
+      slate: '灰紫'
+    },
     header: {
       profile: '個人資料',
       password: '修改密碼',
@@ -252,7 +265,11 @@ export default {
       loginFailed: '登入失敗',
       sessionExpired: '工作階段已過期或已被登出，請重新登入。',
       noAccess: '您的帳號暫無可存取的頁面，請聯絡管理員為您指派角色。',
-      ssoFailed: 'SSO 登入失敗'
+      ssoFailed: 'SSO 登入失敗',
+      ssoMisconfigured: 'SSO 設定不正確，請聯絡管理員。',
+      ssoAttemptInvalid: '本次登入已失效，請重新登入。',
+      ssoReturning: '正在返回登入頁…',
+      profileFailed: '無法讀取您的使用者資訊'
     }
   },
 
@@ -300,7 +317,7 @@ export default {
         usernamePlaceholder: 'ops2',
         usernameHint: '小寫英數字、連字號、底線；建立後不可修改。',
         displayNamePlaceholder: '維運張三',
-        emailPlaceholder: 'ops2@example.com',
+        emailPlaceholder: "ops2{'@'}example.com",
         creating: '建立中...',
         doneIntro: '已建立「{username}」。',
         emailSent: '憑據郵件已發送至 {email}（含登入地址、使用者名稱、臨時密碼；使用者登入後需修改密碼）。',
@@ -423,7 +440,7 @@ export default {
         placeholder: {
           tenantCode: 'acme',
           displayName: 'Acme 公司',
-          contactEmail: 'admin@acme.example',
+          contactEmail: "admin{'@'}acme.example",
           adminUsername: 'admin'
         },
         hint: {
@@ -434,7 +451,7 @@ export default {
         error: {
           invalidCode: '租戶代碼必須是小寫 RFC1035 標籤（小寫字母、數字、連字號）',
           missingDisplayName: '請輸入顯示名稱',
-          invalidAdminUsername: '管理員使用者名稱須以小寫字母開頭，且只能包含小寫字母、數字、連字號和底線'
+          invalidAdminUsername: '管理員使用者名稱需 3-64 位，小寫字母或數字開頭，僅含小寫字母、數字、連字號、底線'
         },
         saving: '儲存中...'
       },
@@ -515,6 +532,7 @@ export default {
         },
         message: {
           started: '已開始支援工作階段（{tenantCode}）',
+          alreadyActive: '目前已有進行中的支援工作階段，請先結束後再開始新的',
           startFailed: '開始支援工作階段失敗',
           terminated: '已結束支援工作階段'
         }
@@ -527,7 +545,7 @@ export default {
           title: '重新寄送管理員邀請',
           body: '為「{displayName}」（{tenantCode}）的管理員重新寄送入職邀請。',
           emailLabel: '寄送至',
-          emailPlaceholder: 'admin@example.com',
+          emailPlaceholder: "admin{'@'}example.com",
           emailHint: '已預填目前聯絡信箱。改成正確地址即可更正（同時更新使用者、Keycloak 與租戶聯絡信箱）；不改則僅重新寄送。',
           tokenNote: '將產生新的邀請連結，先前的連結隨即失效。',
           activatedNote: '僅在管理員尚未啟用時有效。',
@@ -789,6 +807,7 @@ export default {
       },
       message: {
         noRoles: '尚無角色',
+        usernameTooShort: '登入 ID 至少需要 3 個字元',
         saving: '儲存中...',
         updateFailed: '更新失敗',
         createFailed: '建立失敗',
@@ -918,8 +937,6 @@ export default {
     },
     message: {
       noDepts: '尚無部門',
-      loadUsersFailed: '取得使用者列表失敗',
-      userDeleted: '(已刪除)',
       deleteFailed: '刪除失敗'
     },
     tooltip: {
@@ -1048,7 +1065,22 @@ export default {
     icon: {
       selectPlaceholder: '選擇圖示',
       searchPlaceholder: '搜尋圖示...',
-      noResults: '沒有符合的圖示'
+      noResults: '沒有符合的圖示',
+      category: {
+        general: '通用',
+        security: '使用者與安全',
+        file: '檔案與資料夾',
+        notification: '通知與訊息',
+        action: '操作',
+        direction: '方向',
+        status: '狀態',
+        date: '日期與時間',
+        business: '商務',
+        device: '裝置與技術',
+        media: '媒體',
+        living: '飯店與生活',
+        shape: '圖形'
+      }
     }
   },
 

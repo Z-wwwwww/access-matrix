@@ -19,8 +19,9 @@ vi.mock('@/composables/useDict', () => ({
 }))
 vi.mock('@/composables/useMenuTitle', () => ({ useMenuTitle: () => ({ translate: (m) => m.code }) }))
 vi.mock('@/composables/useToast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ roles: [], authorities: ['*:*'] }) }))
 vi.mock('@/stores/notification', () => ({ useNotificationStore: () => ({ pendingNav: null, takePendingNav: () => null }) }))
-vi.mock('@/services/user', () => ({ getUserListApi: () => ok({ records: [] }) }))
+vi.mock('@/services/user', () => ({ getUserListApi: () => ok({ records: [] }), getUserApi: (id) => ok({ id, username: id }) }))
 vi.mock('@/services/permission', () => ({ getPermissionsByModuleApi: () => ok({}) }))
 vi.mock('@/services/dept', () => ({
   getDeptTreeApi: () => ok([]),

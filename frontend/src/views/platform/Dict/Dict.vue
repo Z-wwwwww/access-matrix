@@ -8,6 +8,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Drawer from '@/components/ui/Drawer.vue'
 import { DataTable } from '@/components/shared/DataTable'
 import { toast } from '@/composables/useToast'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useConfirm } from '@/composables/useConfirm'
 import { useDictStore } from '@/stores/dict'
 import { Plus, Pencil, Trash2, ChevronRight } from 'lucide-vue-next'
@@ -58,23 +59,29 @@ const itemColumns = computed(() => [
   { key: 'actions', title: t('dict.item.columnActions'), align: 'center' }
 ])
 
+const startTypesRequest = useLatestRequest()
 async function loadTypes() {
+  const isLatest = startTypesRequest()
   typesLoading.value = true
   try {
     const res = await listDictTypesApi()
+    if (!isLatest()) return
     if (res.data.code === 0) types.value = res.data.data || []
     else toast.error(res.data.msg || t('dict.message.loadFailed'))
-  } catch (e) { toast.error(e.message) } finally { typesLoading.value = false }
+  } catch (e) { if (isLatest()) toast.error(e.message) } finally { if (isLatest()) typesLoading.value = false }
 }
 
+const startItemsRequest = useLatestRequest()
 async function selectType(code) {
   selected.value = code
+  const isLatest = startItemsRequest()
   itemsLoading.value = true
   try {
     const res = await listDictItemsApi(code)
+    if (!isLatest()) return
     if (res.data.code === 0) items.value = res.data.data || []
     else toast.error(res.data.msg || t('dict.message.loadFailed'))
-  } catch (e) { toast.error(e.message) } finally { itemsLoading.value = false }
+  } catch (e) { if (isLatest()) toast.error(e.message) } finally { if (isLatest()) itemsLoading.value = false }
 }
 
 const selectedType = computed(() => types.value.find(t0 => t0.dictCode === selected.value) || null)

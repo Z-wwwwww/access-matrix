@@ -58,10 +58,10 @@ beforeEach(() => {
 
 describe('login page — typed tenant', () => {
   it('is used by the login request and everything after it', async () => {
-    await signIn(' Sozonext ')
+    await signIn(' Globex ')
 
-    expect(sent).toEqual([['/auth/login', 'sozonext'], ['/user/me', 'sozonext']])
-    expect(localStorage.getItem('tenant_id')).toBe('sozonext')
+    expect(sent).toEqual([['/auth/login', 'globex'], ['/user/me', 'globex']])
+    expect(localStorage.getItem('tenant_id')).toBe('globex')
   })
 
   it('falls back to demo when left empty', async () => {

@@ -169,7 +169,7 @@ app:
       lock-duration: 15m                # 锁定时长
     password-policy:
       min-length: 8                     # 密码最短长度
-      max-length: 128                   # 密码最长长度
+      max-length: 128                   # 密码最长长度(字符数)；另有固定上限 72 字节(BCrypt 限制)
       require-digit: true               # true=必须含数字
       require-upper: true               # true=必须含大写字母
       require-lower: true               # true=必须含小写字母
